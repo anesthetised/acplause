@@ -69,6 +69,7 @@ type Session struct {
 	model         string
 	mode          string
 	effort        string
+	fast          bool // opt-in for the current model in this live session
 	title         string
 	updatedAt     time.Time
 	cost          float64         // cumulative USD
@@ -515,7 +516,19 @@ func (s *Session) closeToolbox(tb *tools.Toolbox) {
 func (s *Session) ConfigOptions() []acp.ConfigOption {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.catalog.options(s.model, s.effort, s.mode)
+	return s.configOptionsLocked()
+}
+
+// configOptionsLocked captures a complete snapshot under s.mu.
+func (s *Session) configOptionsLocked() []acp.ConfigOption {
+	options := s.catalog.options(s.model, s.effort, s.mode)
+	if s.catalog.speed(s.model) != 0 {
+		options = append(options, acp.ConfigOption{
+			ConfigID: configSpeed, Name: "Fast mode", Category: acp.CategorySpeed, Type: acp.ConfigTypeBoolean,
+			CurrentValue: s.fast, Description: "Request faster responses. The provider may charge a higher rate.",
+		})
+	}
+	return options
 }
 
 type configSnapshot struct {
@@ -528,7 +541,12 @@ type configSnapshot struct {
 // The caller owns the operation reservation and publishes outside mu.
 func (s *Session) setConfigOption(ctx context.Context, id, valueType string, raw json.RawMessage, setupPending bool) (configSnapshot, error) {
 	var value string
-	if valueType != acp.ConfigValueID || json.Unmarshal(raw, &value) != nil {
+	var fast *bool
+	if id == configSpeed {
+		if valueType != acp.ConfigValueBoolean || json.Unmarshal(raw, &fast) != nil || fast == nil {
+			return configSnapshot{}, acp.ErrInvalidParams("%s takes a boolean value", id)
+		}
+	} else if valueType != acp.ConfigValueID || json.Unmarshal(raw, &value) != nil {
 		return configSnapshot{}, acp.ErrInvalidParams("%s takes an id value", id)
 	}
 	s.mu.Lock()
@@ -537,7 +555,7 @@ func (s *Session) setConfigOption(ctx context.Context, id, valueType string, raw
 		return configSnapshot{}, acp.ErrRequestCancelled()
 	}
 	old := modelSelection{s.model, s.effort}
-	oldMode := s.mode
+	oldMode, oldFast := s.mode, s.fast
 	switch id {
 	case configMode:
 		if value != modeBuild && value != modePlan {
@@ -555,6 +573,9 @@ func (s *Session) setConfigOption(ctx context.Context, id, valueType string, raw
 		if !s.catalog.has(value) {
 			return configSnapshot{}, acp.ErrInvalidParams("unknown model %q", value)
 		}
+		if s.model != value {
+			s.fast = false
+		}
 		s.model = value
 	case configEffort:
 		if !s.catalog.reasons(s.model) {
@@ -564,15 +585,20 @@ func (s *Session) setConfigOption(ctx context.Context, id, valueType string, raw
 			return configSnapshot{}, acp.ErrInvalidParams("unknown reasoning effort %q", value)
 		}
 		s.effort = value
+	case configSpeed:
+		if s.catalog.speed(s.model) == 0 {
+			return configSnapshot{}, acp.ErrInvalidParams("model %s does not support fast mode", s.model)
+		}
+		s.fast = *fast
 	default:
 		return configSnapshot{}, acp.ErrInvalidParams("unknown config option %q", id)
 	}
 	selection := modelSelection{s.model, s.effort}
-	changed := selection != old || s.mode != oldMode
-	if changed || id != configMode {
+	changed := selection != old || s.mode != oldMode || s.fast != oldFast
+	if id != configSpeed && (changed || id != configMode) {
 		s.flushAsync()
 	}
-	return configSnapshot{s.catalog.options(s.model, s.effort, s.mode), selection, changed}, nil
+	return configSnapshot{s.configOptionsLocked(), selection, changed}, nil
 }
 
 // withdraw drops a prompt whose request was cancelled before insertion.

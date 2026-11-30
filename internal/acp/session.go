@@ -184,22 +184,24 @@ type SetConfigOptionResponse struct {
 	ConfigOptions []ConfigOption `json:"configOptions"`
 }
 
-// ConfigOption is a session setting. acplause only uses select options.
+// ConfigOption is a select or boolean session setting.
 type ConfigOption struct {
 	ConfigID     string              `json:"configId"`
 	Name         string              `json:"name"`
 	Description  string              `json:"description,omitempty"`
 	Category     string              `json:"category,omitempty"`
 	Type         string              `json:"type"`
-	CurrentValue string              `json:"currentValue"`
-	Options      []ConfigOptionValue `json:"options"`
+	CurrentValue any                 `json:"currentValue"` // string for select, bool for boolean
+	Options      []ConfigOptionValue `json:"options,omitempty"`
 }
 
 // ConfigOption types and categories.
 const (
-	ConfigTypeSelect = "select"
+	ConfigTypeSelect  = "select"
+	ConfigTypeBoolean = "boolean"
 
 	CategoryModel        = "model"
+	CategorySpeed        = "speed"
 	CategoryThoughtLevel = "thought_level"
 )
 

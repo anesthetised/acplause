@@ -84,6 +84,9 @@ func (s *Session) request() modelRound {
 	if s.catalog.reasons(s.model) && s.effort != effortDefault {
 		req.ReasoningEffort = s.effort
 	}
+	if s.fast {
+		req.Speed = s.catalog.speed(s.model)
+	}
 	bindings := map[string]mcp.Tool{}
 	for _, t := range s.mcp.Snapshot() {
 		if s.mode == modePlan {

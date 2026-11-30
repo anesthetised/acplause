@@ -41,12 +41,13 @@ type script func(s *stream)
 type chatRequest struct {
 	size int // wire bytes; finish reports them as prompt tokens
 
-	MaxTokens uint64           `json:"max_tokens"`
-	Model     string           `json:"model"`
-	Stream    bool             `json:"stream"`
-	Messages  []map[string]any `json:"messages"`
-	Tools     []map[string]any `json:"tools"`
-	Reasoning *struct {
+	ServiceTier string           `json:"service_tier"`
+	MaxTokens   uint64           `json:"max_tokens"`
+	Model       string           `json:"model"`
+	Stream      bool             `json:"stream"`
+	Messages    []map[string]any `json:"messages"`
+	Tools       []map[string]any `json:"tools"`
+	Reasoning   *struct {
 		Effort string `json:"effort"`
 	} `json:"reasoning"`
 }

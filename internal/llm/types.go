@@ -27,6 +27,7 @@ type Request struct {
 	MaxTokens uint64
 	// ReasoningEffort is sent as reasoning.effort when non-empty.
 	ReasoningEffort string
+	Speed           SpeedMode
 	// Vision says the model is known to accept images. Without it, attached
 	// images are replaced by a textual marker in the request.
 	Vision bool

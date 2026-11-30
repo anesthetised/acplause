@@ -11,6 +11,7 @@ import (
 	"math"
 	"mime"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -122,10 +123,11 @@ func jsonInsteadOfStream(body io.Reader) error {
 
 // Model is an entry of the models list.
 type Model struct {
-	ID                  string   `json:"id"`
-	Name                string   `json:"name"`
-	ContextLength       uint64   `json:"context_length"`
-	SupportedParameters []string `json:"supported_parameters"`
+	ID                  string    `json:"id"`
+	Name                string    `json:"name"`
+	ContextLength       uint64    `json:"context_length"`
+	SupportedParameters []string  `json:"supported_parameters"`
+	Speed               SpeedMode `json:"-"` // derived from the API and catalog, never read from JSON
 	// TopProvider supplies OpenRouter's advertised output ceiling; zero is unknown.
 	TopProvider struct {
 		MaxCompletionTokens uint64 `json:"max_completion_tokens"`
@@ -164,16 +166,24 @@ func (c *Client) Models(ctx context.Context) ([]Model, error) {
 		}
 		return nil, &Error{Kind: KindProtocol, Message: "decode models: " + err.Error()}
 	}
+	var host string
+	if base, err := url.Parse(c.baseURL); err == nil {
+		host = strings.ToLower(base.Hostname())
+	}
+	for i := range list.Data {
+		list.Data[i].Speed = speedMode(host, list.Data[i])
+	}
 	return list.Data, nil
 }
 
 type chatBody struct {
-	MaxTokens uint64        `json:"max_tokens,omitempty"`
-	Model     string        `json:"model"`
-	Messages  []wireMessage `json:"messages"`
-	Tools     []Tool        `json:"tools,omitempty"`
-	Stream    bool          `json:"stream"`
-	Reasoning *reasoning    `json:"reasoning,omitempty"`
+	MaxTokens   uint64        `json:"max_tokens,omitempty"`
+	Model       string        `json:"model"`
+	Messages    []wireMessage `json:"messages"`
+	Tools       []Tool        `json:"tools,omitempty"`
+	Stream      bool          `json:"stream"`
+	Reasoning   *reasoning    `json:"reasoning,omitempty"`
+	ServiceTier string        `json:"service_tier,omitempty"`
 }
 
 type reasoning struct {
@@ -184,6 +194,12 @@ func newChatBody(req Request) chatBody {
 	body := chatBody{Model: req.Model, Messages: wireMessages(req.Messages, req.Vision), Tools: req.Tools, Stream: true, MaxTokens: req.MaxTokens}
 	if req.ReasoningEffort != "" {
 		body.Reasoning = &reasoning{Effort: req.ReasoningEffort}
+	}
+	switch req.Speed {
+	case SpeedNitro:
+		body.Model += ":nitro"
+	case SpeedPriority:
+		body.ServiceTier = "priority"
 	}
 	return body
 }

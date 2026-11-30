@@ -34,6 +34,24 @@ by the setter response. Both carry the same complete list, including reasoning
 effort options for the selected model. Selecting the current value returns the
 complete list with no new notification. See [ADR 0040](adr/0040-client-configuration-updates.md).
 
+## Fast mode
+
+The boolean `speed` option starts off and applies to the selected model in
+the live session. A model change or cold resume resets it. Reattaching to an
+open session keeps its setting. Fast mode also applies to context compaction.
+
+- [OpenRouter Nitro](https://openrouter.ai/docs/guides/routing/model-variants/nitro)
+  prioritizes routes with higher token throughput for the selected model.
+- [CometAPI](https://apidoc.cometapi.com/api/text/chat) and
+  [supported OpenAI models](https://developers.openai.com/api/docs/pricing?latest-pricing=fast)
+  receive `service_tier: "priority"`. Other compatible backends get the option
+  when the model's catalog entry lists `service_tier` in
+  `supported_parameters`.
+
+The provider determines whether a faster route is available and what it
+costs. CometAPI documents the request parameter for its Chat Completions API
+and does not publish tier availability by model in its public catalog.
+
 ## Plan and Build modes
 
 The `mode` session config option selects **Build** (the default) or **Plan**.

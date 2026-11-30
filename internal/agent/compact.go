@@ -261,7 +261,7 @@ func (s *Session) compact(ctx context.Context, req llm.Request, prefix, retained
 
 // summaryRequest asks for the summary of history, the JSON array of messages.
 func summaryRequest(req llm.Request, previous, history string) llm.Request {
-	return llm.Request{Model: req.Model, MaxTokens: req.MaxTokens, ReasoningEffort: req.ReasoningEffort,
+	return llm.Request{Model: req.Model, MaxTokens: req.MaxTokens, ReasoningEffort: req.ReasoningEffort, Speed: req.Speed,
 		Messages: []llm.Message{
 			{Role: llm.RoleSystem, Content: summaryInstruction},
 			{Role: llm.RoleUser, Content: "Previous summary:\n" + previous + "\nConversation JSON:\n" + history},
