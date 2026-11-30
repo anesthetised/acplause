@@ -28,7 +28,7 @@ implemented, parked by the maintainer (needs a design decision first);
 | `session/resume` | client→agent | Covered | `e2e/replay_unix_test.go`, `internal/agent/resume_setup_test.go` |
 | `session/close` | client→agent | Covered | `e2e/sessions_test.go`, `e2e/store_retake_test.go` |
 | `session/delete` | client→agent | Covered | `e2e/delete_test.go` |
-| `session/set_config_option` | client→agent | Covered (select options only) | `e2e/selection_test.go`, `e2e/mode_test.go`; boolean options Deferred #143 |
+| `session/set_config_option` | client→agent | Covered | `e2e/selection_test.go`, `e2e/mode_test.go`, `e2e/speed_test.go` |
 | `session/update` | agent→client | Covered (see variants) | `e2e/` replay and lifecycle tests |
 | `session/request_permission` | agent→client | Covered | `e2e/permission_test.go`, `e2e/remembered_permission_test.go`; all four option kinds for `bash` (ADR 0029), once-only elsewhere |
 | `elicitation/create` | agent→client | Covered for tool-call scope | `e2e/elicitation_test.go`, `e2e/form_constraints_test.go`; session/request scope Deferred #139 |
@@ -99,7 +99,7 @@ implemented, parked by the maintainer (needs a design decision first);
 | Permission kinds `allow_once`, `reject_once` | Covered | `e2e/permission_test.go` |
 | Permission kinds `allow_always`, `reject_always` | Covered for `bash` | `internal/agent/remember_test.go`, `e2e/remembered_permission_test.go` |
 | Select config options (model, effort, mode), groups | Covered | `e2e/catalog_test.go`, `e2e/selection_test.go` |
-| Boolean config options | Deferred #143 | |
+| Boolean config options | Covered | `e2e/speed_test.go` |
 | `command` slash command advertisement | Covered | `e2e/commands_test.go` checks `/compact` on new and resume |
 | `text` command input | Deferred #145 | |
 

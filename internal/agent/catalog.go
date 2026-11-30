@@ -19,6 +19,7 @@ const (
 	configMode   = "mode"
 	configModel  = "model"
 	configEffort = "reasoning_effort"
+	configSpeed  = "speed"
 )
 
 // catalogTTL is how long a loaded catalog is served before the next
@@ -168,6 +169,9 @@ func (c *catalog) reasons(model string) bool {
 	m := c.models[model]
 	return m.SupportedParameters != nil && m.Supports("reasoning")
 }
+
+// speed reports the fast routing supported by the selected model, if any.
+func (c *catalog) speed(model string) llm.SpeedMode { return c.models[model].Speed }
 
 // options lists the config options for a session's current settings. The
 // effort option only exists for models that reason.

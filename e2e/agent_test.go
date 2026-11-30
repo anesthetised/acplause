@@ -548,7 +548,8 @@ type newSessionResult struct {
 type configOption struct {
 	ConfigID     string `json:"configId"`
 	Category     string `json:"category"`
-	CurrentValue string `json:"currentValue"`
+	Type         string `json:"type"`
+	CurrentValue any    `json:"currentValue"`
 	Options      []struct {
 		Value string `json:"value"`
 		Name  string `json:"name"`
