@@ -1,10 +1,10 @@
 # ACP v2 conformance matrix (non-auth)
 
 This matrix tracks [#157](https://github.com/anesthetised/acplause/issues/157)
-against the ACP `2.0.0-beta.4` [schema](../../testdata/schema/v2/schema.json)
-at commit `840484ff`. See the [schema pin](../../testdata/schema/v2/VERSION)
-and the beta.4 audit below. The [T3 smoke record](t3-first-class-smoke.md)
-tracks actual client rendering.
+against the ACP [schema](../../testdata/schema/v2/schema.json) at commit
+`96d752a3`, a preview snapshot after `2.0.0-beta.4`. See the
+[schema pin](../../testdata/schema/v2/VERSION) and the beta.4 audit below.
+The [T3 smoke record](t3-first-class-smoke.md) tracks actual client rendering.
 
 The e2e harness (`e2e/`) validates each complete stdout line against the
 pinned root schema, then checks the response, error or method parameters
