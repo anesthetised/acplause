@@ -27,6 +27,18 @@ A control request with just the reasoning item removed reached
 request types, counts, status codes and terminal events. It kept prompts,
 credentials and encrypted content out of its log.
 
+The recovery build `b72ec3e` passed in T3 from 08:35 to 08:36. The existing
+session completed `read_file` and `list_dir` in separate rounds, then returned
+the expected marker. All three model rounds first received the structured
+400, then completed on their single retry. The relay verified that the
+retried inputs differed only by the omitted encrypted reasoning item.
+
+After restarting the ACP process, T3 resumed the same stored session and
+returned the marker from its history without another tool call. The provider
+accepted the retained encrypted reasoning item on the first request after
+resume. SQLite still held the encrypted item, both tool calls, and their
+matching results.
+
 ## `/compact` retest: 2026-10-21
 
 **FAIL: #70 remains reproducible after rebuilding acplause.** Tested from
