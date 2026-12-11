@@ -6,6 +6,7 @@
 | ----------------------- | ------------------------------- | ------------------------------------- |
 | `ACPLAUSE_API_KEY`      |                                 | API key; unset sends no `Authorization` |
 | `ACPLAUSE_BASE_URL`     | `https://openrouter.ai/api/v1`  | any OpenAI-compatible API root        |
+| `ACPLAUSE_API`          | `chat`                         | model endpoint, `chat` or `responses` |
 | `ACPLAUSE_DEFAULT_MODEL` | unset                          | fallback model ID from the provider's tool-capable catalog |
 | `ACPLAUSE_READ_CONCURRENCY` | `1`                         | concurrent built-in reads, integer `1..8` |
 | `ACPLAUSE_MAX_ROUNDS`   | `200`                           | model requests per turn; `0` disables |
@@ -22,6 +23,23 @@ Point your ACP v2 client at the `acplause` binary with these variables set.
 Use [setup diagnostics](troubleshooting.md) to check the configuration.
 See [parallel reads](tools.md#parallel-reads) for the read concurrency policy
 and [model selection](usage.md#model-and-reasoning-selection) for session settings.
+
+## Model API
+
+The launcher sets `ACPLAUSE_API` for every model request, including summarization.
+An unset or empty value selects `chat` (`/chat/completions`). Use `responses`
+(`/responses`) for compatible providers whose models require it for tool use.
+Both settings load the model catalog from `/models` at `ACPLAUSE_BASE_URL`.
+Restart after changing the setting. To run both APIs at once, configure two
+provider instances in your ACP client.
+
+Responses requests use local session history with `store: false`. Encrypted
+reasoning returned by the provider can be replayed after restarting acplause.
+If Responses rejects that reasoning with HTTP 400 `invalid_encrypted_content`,
+acplause retries the request once without encrypted reasoning in its input.
+Switching APIs carries forward messages and tool results. Structured reasoning
+is specific to the API that produced it. See
+[ADR 0042](adr/0042-responses-api-backend.md).
 
 ## Default model
 
@@ -126,6 +144,10 @@ with an explicit error. Disabled metrics do not require those fields.
 At or above either cap, the turn ends with `idle(error)`, even for a final answer
 that needs no more work. Assistant output is retained; returned tool calls get
 failed results without approvals or execution. No further request starts.
+Responses supplies token counts. With `ACPLAUSE_API=responses`, leave
+`ACPLAUSE_MAX_TURN_COST_USD` unset or zero. A configured USD cap stops the turn
+after the first response because USD accounting is unavailable.
+
 Cancelled contexts still end with `idle(cancelled)`. Summary usage counts even
 if validation fails or the summary cannot be installed; unfinished compaction
 never replaces history. Cumulative session cost reporting remains separate.

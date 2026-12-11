@@ -64,6 +64,7 @@ func serve() error {
 	defer stop()
 
 	client := llm.New(llm.Config{
+		API:         cfg.API,
 		BaseURL:     cfg.BaseURL,
 		APIKey:      cfg.APIKey,
 		Header:      providerHeaders(),

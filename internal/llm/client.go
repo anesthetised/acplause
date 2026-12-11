@@ -34,8 +34,18 @@ const maxRetryAfter = 30 * time.Second
 // errIdle is the cancellation cause of a request that went silent.
 var errIdle = errors.New("idle timeout")
 
+// API selects the wire protocol for model requests.
+type API string
+
+// Available model APIs. The zero value uses Chat Completions.
+const (
+	APIChat      API = "chat"
+	APIResponses API = "responses"
+)
+
 // Config configures a Client. Zero values select defaults.
 type Config struct {
+	API        API
 	BaseURL    string
 	APIKey     string
 	Header     http.Header // extra headers, e.g. OpenRouter attribution
@@ -49,6 +59,7 @@ type Config struct {
 
 // Client talks to an OpenAI-compatible API.
 type Client struct {
+	api        API
 	baseURL    string
 	apiKey     string
 	header     http.Header
@@ -64,6 +75,7 @@ type Client struct {
 // New returns a Client for cfg.
 func New(cfg Config) *Client {
 	c := &Client{
+		api:        cfg.API,
 		baseURL:    strings.TrimRight(cmp.Or(cfg.BaseURL, DefaultBaseURL), "/"),
 		apiKey:     cfg.APIKey,
 		header:     cfg.Header,
@@ -93,19 +105,57 @@ func New(cfg Config) *Client {
 // as they arrive. Cancelling ctx aborts the HTTP stream and returns
 // ctx.Err(); other failures are *Error.
 func (c *Client) Chat(ctx context.Context, req Request, onDelta func(Delta)) (*Completion, error) {
-	body, err := json.Marshal(newChatBody(req))
+	var payload any
+	var responses responsesBody
+	path, read := "/chat/completions", readStream
+	if c.api == APIResponses {
+		path, read = "/responses", readResponsesStream
+		responses = newResponsesBody(req)
+		payload = &responses
+	} else {
+		payload = newChatBody(req)
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.send(ctx, http.MethodPost, "/chat/completions", body)
+	resp, err := c.send(ctx, http.MethodPost, path, body)
+	if c.api == APIResponses {
+		if api, ok := errors.AsType[*Error](err); ok && api.Status == http.StatusBadRequest && api.code == "invalid_encrypted_content" {
+			resp, err = c.retryWithoutEncryptedReasoning(ctx, path, responses, api)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mediaType == "application/json" {
-		return nil, jsonInsteadOfStream(resp.Body)
+		err := jsonInsteadOfStream(resp.Body)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
 	}
-	return readStream(ctx, resp.Body, onDelta)
+	return read(ctx, resp.Body, onDelta)
+}
+
+// retryWithoutEncryptedReasoning makes a single fresh attempt after the
+// provider rejects an encrypted item before streaming. The body owns its
+// input slice, so removing items here does not change local session history.
+func (c *Client) retryWithoutEncryptedReasoning(ctx context.Context, path string, body responsesBody, rejected *Error) (*http.Response, error) {
+	n := len(body.Input)
+	body.Input = slices.DeleteFunc(body.Input, func(item any) bool {
+		detail, ok := item.(ReasoningDetail)
+		return ok && detail["encrypted_content"] != nil
+	})
+	if len(body.Input) == n {
+		return nil, rejected
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	return c.do(ctx, http.MethodPost, path, data)
 }
 
 // jsonInsteadOfStream reports a successful status whose body is JSON, such as
@@ -171,7 +221,7 @@ func (c *Client) Models(ctx context.Context) ([]Model, error) {
 		host = strings.ToLower(base.Hostname())
 	}
 	for i := range list.Data {
-		list.Data[i].Speed = speedMode(host, list.Data[i])
+		list.Data[i].Speed = speedMode(c.api, host, list.Data[i])
 	}
 	return list.Data, nil
 }

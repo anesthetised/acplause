@@ -56,6 +56,7 @@ func TestDoctorLocalProcessRedactionNoNetworkOrDatabase(t *testing.T) {
 	}{
 		{"missing key", []string{"doctor"}, nil, 0, "API key: INFO"},
 		{"key", []string{"doctor"}, []string{"ACPLAUSE_API_KEY=secret-key"}, 0, "API key: PASS"},
+		{"invalid API", []string{"doctor"}, []string{"ACPLAUSE_API=secret-api"}, 1, "invalid syntax: ACPLAUSE_API"},
 		{"invalid config", []string{"doctor"}, []string{"ACPLAUSE_BASH_TIMEOUT=secret-config", "ACPLAUSE_LOG_LEVEL=secret-level"}, 1, "ACPLAUSE_BASH_TIMEOUT, ACPLAUSE_LOG_LEVEL"},
 		{"URL credentials", []string{"doctor"}, []string{"ACPLAUSE_BASE_URL=http://user:secret-url@localhost/api?key=secret-query#secret-fragment"}, 1, "API URL: FAIL"},
 		{"unknown argument", []string{"secret-argument"}, nil, 1, "usage:"},

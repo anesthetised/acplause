@@ -10,6 +10,35 @@ The `/compact` and tool-image display client gates failed; see
 prove ACP behavior, not T3 rendering. Feature ordering is recorded in
 [the integration plan](../../tasks/t3/integration.md).
 
+## Responses backend smoke: 2026-12-11
+
+[#244](https://github.com/anesthetised/acplause/issues/244) was tested with
+`gpt-6.2-sol` through a third-party OpenAI-compatible backend. Build
+`e620b44` completed two sequential tool rounds over `/responses` and
+continued the same ACP session after an agent restart with a direct
+stdio client.
+
+In T3 Code 0.1.15, an isolated ACP profile ran the same built binary against
+the live backend. A stateless request replayed an encrypted reasoning item
+from the local session store. The backend accepted the item on one request
+and rejected it on others with HTTP 400 and code `invalid_encrypted_content`.
+A control request with just the reasoning item removed reached
+`response.completed`. A local relay checked item equality and recorded
+request types, counts, status codes and terminal events. It kept prompts,
+credentials and encrypted content out of its log.
+
+The recovery build `b72ec3e` passed in T3 from 08:35 to 08:36. The existing
+session completed `read_file` and `list_dir` in separate rounds, then returned
+the expected marker. All three model rounds first received the structured
+400, then completed on their single retry. The relay verified that the
+retried inputs differed only by the omitted encrypted reasoning item.
+
+After restarting the ACP process, T3 resumed the same stored session and
+returned the marker from its history without another tool call. The provider
+accepted the retained encrypted reasoning item on the first request after
+resume. SQLite still held the encrypted item, both tool calls, and their
+matching results.
+
 ## `/compact` retest: 2026-10-21
 
 **FAIL: #70 remains reproducible after rebuilding acplause.** Tested from

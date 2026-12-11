@@ -18,9 +18,22 @@ func TestSpeedCapabilities(t *testing.T) {
 		{"unknown metadata", "openrouter.ai.example", Model{ID: "vendor/model"}, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := speedMode(tc.host, tc.model); got != tc.want {
+			if got := speedMode(APIChat, tc.host, tc.model); got != tc.want {
 				t.Fatalf("speedMode = %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestResponsesSpeedCapabilities(t *testing.T) {
+	m := Model{ID: "gpt-6.2-sol"}
+	for _, host := range []string{"openrouter.ai", "api.cometapi.com"} {
+		if got := speedMode(APIResponses, host, m); got != 0 {
+			t.Errorf("unadvertised Responses fast mode for %s: %v", host, got)
+		}
+	}
+	m.SupportedParameters = []string{"service_tier"}
+	if got := speedMode(APIResponses, "openrouter.ai", m); got != SpeedPriority {
+		t.Errorf("Responses priority capability = %v", got)
 	}
 }

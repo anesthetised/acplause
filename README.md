@@ -15,9 +15,10 @@
 </p>
 
 acplause is an [Agent Client Protocol](https://agentclientprotocol.com) v2
-agent. Your editor talks to it over stdio; it thinks with any
-OpenAI-compatible Chat Completions API, [OpenRouter](https://openrouter.ai)
-first, and works in your workspace through tools.
+agent. Your editor talks to it over stdio. It uses OpenAI-compatible Chat
+Completions by default, with [OpenRouter](https://openrouter.ai) as the default
+provider. It also supports Responses API providers and works in your workspace
+through tools.
 
 Inspired by [acp-bridge](https://github.com/BlakeHung/acp-bridge), which serves
 as a behavioral reference for the tool loop, limits and error handling.
@@ -99,6 +100,8 @@ Configure your ACP v2 client to launch `acplause` with `ACPLAUSE_API_KEY` set
 to your provider key. The default provider is OpenRouter; set
 `ACPLAUSE_BASE_URL` for another OpenAI-compatible API root. Without a key,
 acplause sends no `Authorization` header, supporting compatible local providers.
+Set `ACPLAUSE_API=responses` when your provider and model require the Responses API
+for tool calls.
 
 Set `ACPLAUSE_DEFAULT_MODEL` in the client's launch environment to a model ID
 from your provider's `/models` catalog that supports tools. This lets a fresh
