@@ -1,6 +1,5 @@
-// Package llm is a client for OpenAI-compatible Chat Completions APIs,
-// tuned for OpenRouter: streamed responses, tool calls, reasoning and usage
-// accounting.
+// Package llm streams model output, tool calls, reasoning and usage from
+// OpenAI-compatible Chat Completions and Responses APIs.
 package llm
 
 import (
@@ -34,7 +33,7 @@ type Request struct {
 }
 
 // Message is a chat message as stored in the history. It is not sent upstream
-// as is: see wireMessages.
+// as is: see wireMessages and newResponsesBody.
 type Message struct {
 	Role       string     `json:"role"`
 	Content    string     `json:"content,omitempty"`

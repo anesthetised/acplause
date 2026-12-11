@@ -17,14 +17,18 @@ const (
 
 // speedMode uses documented API capabilities where the models list omits
 // them. An unrecognized API must explicitly advertise the request parameter.
-func speedMode(host string, model Model) SpeedMode {
+func speedMode(api API, host string, model Model) SpeedMode {
 	switch host {
 	case "openrouter.ai":
-		// Nitro is available on every catalog entry, including :free variants.
-		return SpeedNitro
+		// Nitro is a Chat Completions routing variant, including for :free models.
+		if api != APIResponses {
+			return SpeedNitro
+		}
 	case "api.cometapi.com":
-		// CometAPI's Chat Completions schema accepts the priority preference.
-		return SpeedPriority
+		// Only the Chat Completions schema documents the priority preference.
+		if api != APIResponses {
+			return SpeedPriority
+		}
 	case "api.openai.com":
 		if openAIFast(model.ID) {
 			return SpeedPriority

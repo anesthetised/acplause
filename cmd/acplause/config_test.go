@@ -24,7 +24,7 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := config{ReadConcurrency: 1, BaseURL: llm.DefaultBaseURL, APIKey: "sk-or", DefaultModel: "provider/model", MaxRounds: 7, BashTimeout: 90 * time.Second, MCPTimeout: time.Hour, IdleTimeout: llm.DefaultIdleTimeout, LogLevel: slog.LevelDebug}
+	want := config{API: llm.APIChat, ReadConcurrency: 1, BaseURL: llm.DefaultBaseURL, APIKey: "sk-or", DefaultModel: "provider/model", MaxRounds: 7, BashTimeout: 90 * time.Second, MCPTimeout: time.Hour, IdleTimeout: llm.DefaultIdleTimeout, LogLevel: slog.LevelDebug}
 	if cfg != want {
 		t.Fatalf("got %+v, want %+v", cfg, want)
 	}
@@ -49,7 +49,7 @@ func TestLoadConfigErrors(t *testing.T) {
 }
 
 func TestLoadConfigErrorsOmitValues(t *testing.T) {
-	keys := []string{"ACPLAUSE_MAX_ROUNDS", "ACPLAUSE_BASH_TIMEOUT", "ACPLAUSE_MCP_TIMEOUT", "ACPLAUSE_LOG_LEVEL"}
+	keys := []string{"ACPLAUSE_API", "ACPLAUSE_MAX_ROUNDS", "ACPLAUSE_BASH_TIMEOUT", "ACPLAUSE_MCP_TIMEOUT", "ACPLAUSE_LOG_LEVEL"}
 	settings := map[string]string{}
 	for _, k := range keys {
 		settings[k] = "secret-marker"
@@ -116,6 +116,15 @@ func TestMaxRounds(t *testing.T) {
 		cfg, err := loadConfig(env(map[string]string{"ACPLAUSE_MAX_ROUNDS": tt.value}))
 		if (err == nil) != tt.valid || tt.valid && cfg.MaxRounds != tt.want {
 			t.Errorf("%q: maxRounds=%d err=%v", tt.value, cfg.MaxRounds, err)
+		}
+	}
+}
+
+func TestLoadConfigAPI(t *testing.T) {
+	for _, want := range []llm.API{llm.APIChat, llm.APIResponses} {
+		cfg, err := loadConfig(env(map[string]string{"ACPLAUSE_API": string(want)}))
+		if err != nil || cfg.API != want {
+			t.Errorf("API = %q, %v; want %q", cfg.API, err, want)
 		}
 	}
 }

@@ -58,15 +58,17 @@ without server-side state, through `encrypted_content`.
      cases this happens only when the catalog reports vision, as on the Chat
      Completions path.
    - Tools are sent in the flat `{type: "function", name, description,
-     parameters}` shape.
+     parameters, strict: false}` shape to preserve optional parameters.
    - `MaxTokens` becomes `max_output_tokens`, and effort becomes
      `reasoning.effort`. A reasoning request also sets
      `reasoning.summary: "auto"`.
    - `SpeedPriority` becomes `service_tier: "priority"`. The OpenRouter
-     `:nitro` suffix is not sent on this path.
+     `:nitro` suffix stays on Chat Completions. On Responses, OpenRouter and
+     CometAPI offer Fast only for catalog entries that advertise `service_tier`.
 5. **Reasoning items are stored verbatim** in the assistant message's
-   existing `ReasoningDetails`, in output order. A replay keeps the item and
-   function call order and sends the items back unchanged. Reasoning details
+   existing `ReasoningDetails`, in output order. Local order metadata in the
+   same field lets replay interleave reasoning items, text and function calls
+   in the original order while keeping the reasoning items unchanged. Reasoning details
    whose `type` the selected API does not produce are dropped when sending,
    so switching `ACPLAUSE_API` on stored sessions degrades to lost reasoning
    continuity, not a rejected request. No database migration is needed.
@@ -86,8 +88,9 @@ without server-side state, through `encrypted_content`.
      Unknown event types are ignored.
 7. **Usage.** `input_tokens`, `output_tokens` and `total_tokens` map to the
    existing token fields. Cost stays unreported, because Responses has none.
-   The token budget works; the USD budget sees no reported cost
-   ([ADR 0020](0020-turn-budgets.md)).
+   The token budget works. An enabled USD budget stops the turn when the
+   first response has no USD accounting, as specified by
+   [ADR 0020](0020-turn-budgets.md).
 
 ## Consequences
 

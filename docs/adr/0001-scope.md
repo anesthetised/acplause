@@ -16,7 +16,9 @@ it in tests.
 1. **ACP v2 only.** `initialize` with `protocolVersion < 2` fails with
    `-32022` and `data: {requested, supported: [2]}`. Higher versions select 2.
    Missing or non-integer versions are `-32602`.
-2. **One backend:** OpenAI-compatible `/chat/completions` over SSE.
+2. **One backend:** OpenAI-compatible `/chat/completions` over SSE
+   (extended by [ADR 0042](0042-responses-api-backend.md) with opt-in
+   `/responses`).
 3. **Go + stdlib.** The only third-party module is the JSON Schema validator,
    used by tests.
 4. **Own protocol types** in `internal/acp`, written from the schema, covering

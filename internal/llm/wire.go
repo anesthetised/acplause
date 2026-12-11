@@ -1,6 +1,9 @@
 package llm
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // wireMessage is a Message as Chat Completions accepts it. Keeping it apart
 // from Message stops internal fields, such as image bytes outside image_url
@@ -54,6 +57,9 @@ func wireMessages(msgs []Message, vision bool) []wireMessage {
 		}
 		w := wireMessage{Role: m.Role, ToolCalls: m.ToolCalls, ToolCallID: m.ToolCallID,
 			Reasoning: m.Reasoning, ReasoningDetails: m.ReasoningDetails}
+		if slices.ContainsFunc(w.ReasoningDetails, isResponsesDetail) {
+			w.ReasoningDetails = slices.DeleteFunc(slices.Clone(w.ReasoningDetails), isResponsesDetail)
+		}
 		if w.Content = textOrNil(m.Content); len(m.Images) > 0 {
 			switch {
 			case !vision:

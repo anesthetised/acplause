@@ -40,14 +40,20 @@ type script func(s *stream)
 
 type chatRequest struct {
 	size int // wire bytes; finish reports them as prompt tokens
+	path string
 
-	ServiceTier string           `json:"service_tier"`
-	MaxTokens   uint64           `json:"max_tokens"`
-	Model       string           `json:"model"`
-	Stream      bool             `json:"stream"`
-	Messages    []map[string]any `json:"messages"`
-	Tools       []map[string]any `json:"tools"`
-	Reasoning   *struct {
+	ServiceTier     string           `json:"service_tier"`
+	MaxTokens       uint64           `json:"max_tokens"`
+	MaxOutputTokens uint64           `json:"max_output_tokens"`
+	Instructions    string           `json:"instructions"`
+	Input           []map[string]any `json:"input"`
+	Store           *bool            `json:"store"`
+	Include         []string         `json:"include"`
+	Model           string           `json:"model"`
+	Stream          bool             `json:"stream"`
+	Messages        []map[string]any `json:"messages"`
+	Tools           []map[string]any `json:"tools"`
+	Reasoning       *struct {
 		Effort string `json:"effort"`
 	} `json:"reasoning"`
 }
@@ -110,7 +116,7 @@ func (m *mockLLM) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fmt.Fprint(w, m.models)
-	case "/chat/completions":
+	case "/chat/completions", "/responses":
 		var req chatRequest
 		body, err := io.ReadAll(r.Body)
 		if err == nil {
@@ -119,7 +125,7 @@ func (m *mockLLM) serve(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			m.t.Errorf("bad chat request: %v", err)
 		}
-		req.size = len(body)
+		req.size, req.path = len(body), r.URL.Path
 		m.mu.Lock()
 		m.requests = append(m.requests, req)
 		var next script
@@ -167,11 +173,39 @@ func (s *stream) delta(delta map[string]any) {
 	s.data(map[string]any{"choices": []any{map[string]any{"index": 0, "delta": delta}}})
 }
 
-func (s *stream) text(t string)      { s.delta(map[string]any{"content": t}) }
-func (s *stream) reasoning(t string) { s.delta(map[string]any{"reasoning": t}) }
+func (s *stream) event(kind string, fields map[string]any) {
+	fields["type"] = kind
+	s.data(fields)
+}
+
+func (s *stream) text(t string) {
+	if s.req.path == "/responses" {
+		s.event("response.output_text.delta", map[string]any{"output_index": 0, "delta": t})
+		return
+	}
+	s.delta(map[string]any{"content": t})
+}
+
+func (s *stream) reasoning(t string) {
+	if s.req.path == "/responses" {
+		s.event("response.reasoning_summary_text.delta", map[string]any{"output_index": 0, "delta": t})
+		return
+	}
+	s.delta(map[string]any{"reasoning": t})
+}
 
 // toolCall streams a tool call with its arguments split in fragments.
 func (s *stream) toolCall(index int, id, name string, argFragments ...string) {
+	if s.req.path == "/responses" {
+		item := map[string]any{"type": "function_call", "id": "fc_" + id, "call_id": id, "name": name, "arguments": "", "status": "in_progress"}
+		s.event("response.output_item.added", map[string]any{"output_index": index, "item": item})
+		for _, f := range argFragments {
+			s.event("response.function_call_arguments.delta", map[string]any{"output_index": index, "item_id": item["id"], "delta": f})
+		}
+		item["arguments"], item["status"] = strings.Join(argFragments, ""), "completed"
+		s.event("response.output_item.done", map[string]any{"output_index": index, "item": item})
+		return
+	}
 	s.delta(map[string]any{"tool_calls": []any{map[string]any{
 		"index": index, "id": id, "type": "function",
 		"function": map[string]any{"name": name, "arguments": ""},
@@ -187,6 +221,22 @@ func (s *stream) toolCall(index int, id, name string, argFragments ...string) {
 // the request's bytes, the agent's uncalibrated estimate, so default usage
 // never changes when compaction starts.
 func (s *stream) finish(reason string) {
+	if s.req.path == "/responses" {
+		response := map[string]any{
+			"usage": map[string]any{"input_tokens": s.req.size, "output_tokens": 5, "total_tokens": s.req.size + 5},
+		}
+		kind := "response.completed"
+		switch reason {
+		case "length":
+			kind = "response.incomplete"
+			response["incomplete_details"] = map[string]any{"reason": "max_output_tokens"}
+		case "content_filter":
+			kind = "response.incomplete"
+			response["incomplete_details"] = map[string]any{"reason": "content_filter"}
+		}
+		s.event(kind, map[string]any{"response": response})
+		return
+	}
 	s.data(map[string]any{
 		"choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": ""}, "finish_reason": reason}},
 		"usage":   map[string]any{"prompt_tokens": s.req.size, "completion_tokens": 5, "total_tokens": s.req.size + 5, "cost": 0.001},

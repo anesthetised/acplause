@@ -34,8 +34,18 @@ const maxRetryAfter = 30 * time.Second
 // errIdle is the cancellation cause of a request that went silent.
 var errIdle = errors.New("idle timeout")
 
+// API selects the wire protocol for model requests.
+type API string
+
+// Available model APIs. The zero value uses Chat Completions.
+const (
+	APIChat      API = "chat"
+	APIResponses API = "responses"
+)
+
 // Config configures a Client. Zero values select defaults.
 type Config struct {
+	API        API
 	BaseURL    string
 	APIKey     string
 	Header     http.Header // extra headers, e.g. OpenRouter attribution
@@ -49,6 +59,7 @@ type Config struct {
 
 // Client talks to an OpenAI-compatible API.
 type Client struct {
+	api        API
 	baseURL    string
 	apiKey     string
 	header     http.Header
@@ -64,6 +75,7 @@ type Client struct {
 // New returns a Client for cfg.
 func New(cfg Config) *Client {
 	c := &Client{
+		api:        cfg.API,
 		baseURL:    strings.TrimRight(cmp.Or(cfg.BaseURL, DefaultBaseURL), "/"),
 		apiKey:     cfg.APIKey,
 		header:     cfg.Header,
@@ -93,19 +105,31 @@ func New(cfg Config) *Client {
 // as they arrive. Cancelling ctx aborts the HTTP stream and returns
 // ctx.Err(); other failures are *Error.
 func (c *Client) Chat(ctx context.Context, req Request, onDelta func(Delta)) (*Completion, error) {
-	body, err := json.Marshal(newChatBody(req))
+	var payload any
+	path, read := "/chat/completions", readStream
+	if c.api == APIResponses {
+		path, read = "/responses", readResponsesStream
+		payload = newResponsesBody(req)
+	} else {
+		payload = newChatBody(req)
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.send(ctx, http.MethodPost, "/chat/completions", body)
+	resp, err := c.send(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	if mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type")); mediaType == "application/json" {
-		return nil, jsonInsteadOfStream(resp.Body)
+		err := jsonInsteadOfStream(resp.Body)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
 	}
-	return readStream(ctx, resp.Body, onDelta)
+	return read(ctx, resp.Body, onDelta)
 }
 
 // jsonInsteadOfStream reports a successful status whose body is JSON, such as
@@ -171,7 +195,7 @@ func (c *Client) Models(ctx context.Context) ([]Model, error) {
 		host = strings.ToLower(base.Hostname())
 	}
 	for i := range list.Data {
-		list.Data[i].Speed = speedMode(host, list.Data[i])
+		list.Data[i].Speed = speedMode(c.api, host, list.Data[i])
 	}
 	return list.Data, nil
 }

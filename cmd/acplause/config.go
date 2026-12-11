@@ -16,6 +16,7 @@ import (
 
 // config is read from the environment.
 type config struct {
+	API             llm.API
 	BaseURL         string
 	APIKey          string
 	DefaultModel    string
@@ -33,6 +34,7 @@ type config struct {
 
 func loadConfig(getenv func(string) string) (config, error) {
 	cfg := config{
+		API:             cmp.Or(llm.API(getenv("ACPLAUSE_API")), llm.APIChat),
 		BaseURL:         cmp.Or(getenv("ACPLAUSE_BASE_URL"), llm.DefaultBaseURL),
 		APIKey:          getenv("ACPLAUSE_API_KEY"),
 		DefaultModel:    getenv("ACPLAUSE_DEFAULT_MODEL"),
@@ -45,6 +47,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 
 	var errs []error
+	if cfg.API != llm.APIChat && cfg.API != llm.APIResponses {
+		errs = append(errs, errors.New("ACPLAUSE_API: want chat or responses"))
+	}
 	if v := getenv("ACPLAUSE_READ_CONCURRENCY"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > 8 {

@@ -40,13 +40,14 @@ The boolean `speed` option starts off and applies to the selected model in
 the live session. A model change or cold resume resets it. Reattaching to an
 open session keeps its setting. Fast mode also applies to context compaction.
 
-- [OpenRouter Nitro](https://openrouter.ai/docs/guides/routing/model-variants/nitro)
-  prioritizes routes with higher token throughput for the selected model.
-- [CometAPI](https://apidoc.cometapi.com/api/text/chat) and
-  [supported OpenAI models](https://developers.openai.com/api/docs/pricing?latest-pricing=fast)
-  receive `service_tier: "priority"`. Other compatible backends get the option
-  when the model's catalog entry lists `service_tier` in
-  `supported_parameters`.
+- Chat Completions on OpenRouter uses Nitro to prioritize routes with higher
+  token throughput. [OpenRouter Nitro](https://openrouter.ai/docs/guides/routing/model-variants/nitro)
+- Chat Completions on CometAPI and supported OpenAI models use
+  `service_tier: "priority"`. Supported OpenAI models can also use priority
+  with Responses. Other provider and API combinations offer Fast when the
+  model's catalog entry lists `service_tier` in `supported_parameters`.
+  [CometAPI Chat Completions](https://apidoc.cometapi.com/api/text/chat) ·
+  [OpenAI Fast pricing](https://developers.openai.com/api/docs/pricing?latest-pricing=fast)
 
 The provider determines whether a faster route is available and what it
 costs. CometAPI documents the request parameter for its Chat Completions API
