@@ -35,6 +35,8 @@ provider instances in your ACP client.
 
 Responses requests use local session history with `store: false`. Encrypted
 reasoning returned by the provider can be replayed after restarting acplause.
+If Responses rejects that reasoning with HTTP 400 `invalid_encrypted_content`,
+acplause retries the request once without encrypted reasoning in its input.
 Switching APIs carries forward messages and tool results. Structured reasoning
 is specific to the API that produced it. See
 [ADR 0042](adr/0042-responses-api-backend.md).

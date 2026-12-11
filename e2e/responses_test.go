@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,8 @@ func TestResponsesToolLoopAndColdResume(t *testing.T) {
 		})
 		s.toolCall(1, "call_read", "read_file", `{"pa`, `th":"marker.txt"}`)
 		s.finish("tool_calls")
+	}, func(s *stream) {
+		http.Error(s.w, `{"error":{"code":"invalid_encrypted_content","message":"reasoning could not be decrypted"}}`, http.StatusBadRequest)
 	}, callTool("list_dir", `{"path":"."}`), reply("Read and listed."), reply("Resumed."))
 	a, sid, cwd := started(t, llm, opts...)
 	if err := os.WriteFile(filepath.Join(cwd, "marker.txt"), []byte("tool-marker"), 0o644); err != nil {
@@ -45,6 +48,11 @@ func TestResponsesToolLoopAndColdResume(t *testing.T) {
 		t.Fatalf("wrong Responses body: %+v", initial)
 	}
 	assertResponsesToolReplay(t, llm.request(1))
+	input := llm.request(2).Input
+	if len(input) != 3 || input[1]["type"] != "function_call" || input[1]["call_id"] != "call_read" ||
+		input[2]["type"] != "function_call_output" || input[2]["call_id"] != "call_read" || input[2]["output"] != "tool-marker" {
+		t.Fatalf("retry lost tool history: %+v", input)
+	}
 	a.stop()
 
 	b := start(t, llm, opts...)
@@ -59,7 +67,7 @@ func TestResponsesToolLoopAndColdResume(t *testing.T) {
 	if resumed := b.untilIdle(sid); resumed[len(resumed)-1].StopReason != "end_turn" {
 		t.Fatalf("resume updates: %v", kinds(resumed))
 	}
-	assertResponsesToolReplay(t, llm.request(3))
+	assertResponsesToolReplay(t, llm.request(4))
 }
 
 func assertResponsesToolReplay(t *testing.T, req chatRequest) {

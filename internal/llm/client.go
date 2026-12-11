@@ -106,10 +106,12 @@ func New(cfg Config) *Client {
 // ctx.Err(); other failures are *Error.
 func (c *Client) Chat(ctx context.Context, req Request, onDelta func(Delta)) (*Completion, error) {
 	var payload any
+	var responses responsesBody
 	path, read := "/chat/completions", readStream
 	if c.api == APIResponses {
 		path, read = "/responses", readResponsesStream
-		payload = newResponsesBody(req)
+		responses = newResponsesBody(req)
+		payload = &responses
 	} else {
 		payload = newChatBody(req)
 	}
@@ -118,6 +120,11 @@ func (c *Client) Chat(ctx context.Context, req Request, onDelta func(Delta)) (*C
 		return nil, err
 	}
 	resp, err := c.send(ctx, http.MethodPost, path, body)
+	if c.api == APIResponses {
+		if api, ok := errors.AsType[*Error](err); ok && api.Status == http.StatusBadRequest && api.code == "invalid_encrypted_content" {
+			resp, err = c.retryWithoutEncryptedReasoning(ctx, path, responses, api)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -130,6 +137,25 @@ func (c *Client) Chat(ctx context.Context, req Request, onDelta func(Delta)) (*C
 		return nil, err
 	}
 	return read(ctx, resp.Body, onDelta)
+}
+
+// retryWithoutEncryptedReasoning makes a single fresh attempt after the
+// provider rejects an encrypted item before streaming. The body owns its
+// input slice, so removing items here does not change local session history.
+func (c *Client) retryWithoutEncryptedReasoning(ctx context.Context, path string, body responsesBody, rejected *Error) (*http.Response, error) {
+	n := len(body.Input)
+	body.Input = slices.DeleteFunc(body.Input, func(item any) bool {
+		detail, ok := item.(ReasoningDetail)
+		return ok && detail["encrypted_content"] != nil
+	})
+	if len(body.Input) == n {
+		return nil, rejected
+	}
+	data, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	return c.do(ctx, http.MethodPost, path, data)
 }
 
 // jsonInsteadOfStream reports a successful status whose body is JSON, such as

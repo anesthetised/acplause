@@ -30,6 +30,11 @@ OpenAI requires reasoning items returned with tool calls to be passed back
 with the tool outputs. Chat Completions cannot carry them. Responses can,
 without server-side state, through `encrypted_content`.
 
+Live T3 tests reproduced HTTP 400 with the structured code
+`invalid_encrypted_content` when the provider received an unchanged item it had
+previously issued. An otherwise identical request completed after removing
+the encrypted item. See the [runtime record](../testing/t3-first-class-smoke.md).
+
 ## Decision
 
 1. **Process-wide selection.** `ACPLAUSE_API` takes `chat` (default) or
@@ -72,7 +77,13 @@ without server-side state, through `encrypted_content`.
    whose `type` the selected API does not produce are dropped when sending,
    so switching `ACPLAUSE_API` on stored sessions degrades to lost reasoning
    continuity, not a rejected request. No database migration is needed.
-6. **Streaming.**
+6. **Rejected encrypted reasoning.** If a Responses request carrying encrypted
+   reasoning receives HTTP 400 with code `invalid_encrypted_content`, make one
+   more request to `/responses` with encrypted reasoning items omitted from
+   its input. Keep the rest of the request and the stored history intact.
+   This recovery applies before streaming and uses the structured error code.
+   If the recovery request fails, surface its error.
+7. **Streaming.**
    - `response.output_text.delta` becomes `DeltaText`.
    - `response.reasoning_summary_text.delta` and
      `response.reasoning_text.delta` become `DeltaReasoning`.
@@ -86,7 +97,7 @@ without server-side state, through `encrypted_content`.
      existing status and code classification.
    - A stream that ends without a terminal event is a protocol error.
      Unknown event types are ignored.
-7. **Usage.** `input_tokens`, `output_tokens` and `total_tokens` map to the
+8. **Usage.** `input_tokens`, `output_tokens` and `total_tokens` map to the
    existing token fields. Cost stays unreported, because Responses has none.
    The token budget works. An enabled USD budget stops the turn when the
    first response has no USD accounting, as specified by
@@ -94,8 +105,9 @@ without server-side state, through `encrypted_content`.
 
 ## Consequences
 
-- Reasoning models that need Responses can call tools reliably, and they keep
-  their reasoning across tool rounds.
+- Reasoning models that need Responses can call tools and carry their reasoning
+  across tool rounds. A rejected encrypted item costs one extra request when
+  recovery applies, and the recovery request loses that encrypted context.
 - Two request and stream mappings must be maintained and tested. The mock LLM
   in e2e serves both, selected by the agent's `ACPLAUSE_API`.
 - Backends without `/responses`, including most non-OpenAI providers, keep
@@ -109,8 +121,9 @@ without server-side state, through `encrypted_content`.
 
 ## Alternatives considered
 
-- **Retry the specific 400.** Rejected: it matches error text, costs a round
-  trip, and guarantees nothing on a channel that keeps rejecting.
+- **Retry the Chat Completions compatibility error.** Rejected: its text
+  identifies no request element to remove, and resending the same request
+  can hit the same incompatible route.
 - **Add `none` effort.** Rejected: the affected model does not accept it, and
   it would disable reasoning.
 - **Per-model or automatic API selection.** Deferred: catalogs do not report

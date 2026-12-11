@@ -33,6 +33,8 @@ type Error struct {
 	Status  int // HTTP status; 0 when there is none
 	Message string
 
+	code string // structured provider error code, when supplied as a string
+
 	// retryAfter is the provider's Retry-After, if any, uncapped.
 	retryAfter time.Duration
 }
@@ -85,14 +87,18 @@ func statusError(status int, body []byte) *Error {
 	var envelope struct {
 		Error *apiError `json:"error"`
 	}
-	message := strings.TrimSpace(string(body))
-	if json.Unmarshal(body, &envelope) == nil && envelope.Error != nil && envelope.Error.Message != "" {
-		message = envelope.Error.Message
+	e := &Error{Kind: kindForStatus(status), Status: status}
+	if json.Unmarshal(body, &envelope) == nil && envelope.Error != nil {
+		e.Message = envelope.Error.Message
+		_ = json.Unmarshal(envelope.Error.Code, &e.code)
 	}
-	if message == "" {
-		message = http.StatusText(status)
+	if e.Message == "" {
+		e.Message = strings.TrimSpace(string(body))
 	}
-	return &Error{Kind: kindForStatus(status), Status: status, Message: message}
+	if e.Message == "" {
+		e.Message = http.StatusText(status)
+	}
+	return e
 }
 
 func (e *apiError) toError() *Error {
