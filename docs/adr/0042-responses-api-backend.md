@@ -1,6 +1,6 @@
 # ADR 0042: Optional Responses API backend
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-09
 - Issue: [#244](https://github.com/anesthetised/acplause/issues/244)
 - Amends: [ADR 0001](0001-scope.md) decision 2
