@@ -1,9 +1,10 @@
 # ACP v2 conformance matrix (non-auth)
 
 This matrix tracks [#157](https://github.com/anesthetised/acplause/issues/157)
-against the ACP [schema](../../testdata/schema/v2/schema.json) at commit
-`96d752a3`, a preview snapshot after `2.0.0-beta.4`. See the
-[schema pin](../../testdata/schema/v2/VERSION) and the beta.4 audit below.
+against the ACP [schema](../../testdata/schema/v2/schema.json) from
+[2.0.0-beta.7](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.7)
+at commit `2326d480`. See the [schema pin](../../testdata/schema/v2/VERSION)
+and the historical beta.4 audit below.
 The [T3 smoke record](t3-first-class-smoke.md) tracks actual client rendering.
 
 The e2e harness (`e2e/`) validates each complete stdout line against the
@@ -28,13 +29,15 @@ implemented, parked by the maintainer (needs a design decision first);
 | `session/resume` | client→agent | Covered | `e2e/replay_unix_test.go`, `internal/agent/resume_setup_test.go` |
 | `session/close` | client→agent | Covered | `e2e/sessions_test.go`, `e2e/store_retake_test.go` |
 | `session/delete` | client→agent | Covered | `e2e/delete_test.go` |
+| `session/set_title` | client→agent | Unsupported | `session.title` is not advertised. Generated titles still appear in `session/list` and `session_info_update`. |
 | `session/set_config_option` | client→agent | Covered | `e2e/selection_test.go`, `e2e/mode_test.go`, `e2e/speed_test.go` |
 | `session/update` | agent→client | Covered (see variants) | `e2e/` replay and lifecycle tests |
 | `session/request_permission` | agent→client | Covered | `e2e/permission_test.go`, `e2e/remembered_permission_test.go`; all four option kinds for `bash` (ADR 0029), once-only elsewhere |
 | `elicitation/create` | agent→client | Covered for tool-call scope | `e2e/elicitation_test.go`, `e2e/form_constraints_test.go`; session/request scope Deferred #139 |
 | `elicitation/complete` | agent→client | Deferred #140 | no non-auth producer |
 | `$/cancel_request` | both | Covered | `internal/jsonrpc/cancellable_test.go`, `internal/jsonrpc/permission_test.go`, `internal/jsonrpc/conn_test.go` |
-| `auth/login`, `auth/logout` | client→agent | Excluded | ADR 0023 |
+| `auth/login`, `auth/logout`, `auth/status` | client→agent | Excluded | ADR 0023 |
+| `auth/status_update` | agent→client | Excluded | ADR 0023 |
 | [JSON-RPC batch rejection][beta-batches] | inbound | Covered | `internal/jsonrpc/conn_test.go`, `e2e/protocol_test.go`, `e2e/prompt_response_order_test.go` |
 
 ## `session/update` variants
@@ -58,7 +61,7 @@ implemented, parked by the maintainer (needs a design decision first);
 | `config_option_update` | Covered for client setters | [Ordered complete snapshots](../../e2e/config_updates_test.go); agent-initiated catalog changes remain in #144 |
 | `session_info_update` | Covered | `e2e/sessions_test.go` |
 | `replay_complete` | Covered | `e2e/replay_test.go`, `internal/agent/resume_setup_test.go` |
-| `usage_update` | Covered | `e2e/usage_test.go` |
+| `usage_update` | Covered for complete updates | [Beta.7](https://github.com/agentclientprotocol/agent-client-protocol/blob/2326d480c710350a8fc88c6b73e759befccec3f2/docs/protocol/v2/prompt-lifecycle.mdx#session-usage-updates) allows partial updates. acplause sends `used`, `size` and `cost` together (`e2e/lifecycle_test.go`, `e2e/usage_test.go`). |
 | `notice` | Covered | `e2e/turn_timeout_test.go`, `e2e/store_test.go` |
 | `compaction_update` | Covered | `e2e/compaction_test.go`, `e2e/commands_test.go` |
 | `compaction_summary_chunk` | Deferred #149 | snapshot form only |
