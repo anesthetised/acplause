@@ -1,4 +1,4 @@
 repository: https://github.com/agentclientprotocol/agent-client-protocol
-commit:     96d752a3d0bd0ecee3b05765d692c2a7ec40c3ee (2026-11-26)
-schema:     2.0.0-beta.4 (post-release preview snapshot)
+commit:     2326d480c710350a8fc88c6b73e759befccec3f2 (2026-12-11)
+schema:     2.0.0-beta.7 (tag schema-v2.0.0-beta.7)
 files:      schema/v2/schema.json, schema/v2/meta.json

@@ -387,7 +387,7 @@ func (s *Session) reportUsage(req llm.Request, u *llm.Usage) {
 
 	size := s.catalog.contextLength(model)
 	if size == 0 {
-		return // usage_update requires the window size
+		return // We report usage only when both token counts and window size are known.
 	}
 	used, ok := u.ReportedTokens()
 	if !ok {
