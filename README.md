@@ -116,8 +116,9 @@ acplause doctor          # local configuration and data-directory checks
 acplause doctor --online # also check the provider's model catalog
 ```
 
-New sessions prefer your last available model and reasoning effort. You can
-change either in a client that exposes model configuration.
+New sessions prefer your last available model and reasoning effort. Clients
+can preview models and commands with `session/options` and send initial
+settings when creating or resuming a session.
 See [configuration](docs/configuration.md), [setup diagnostics](docs/troubleshooting.md)
 and the [usage guide](docs/usage.md).
 

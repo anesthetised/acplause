@@ -137,18 +137,19 @@ func (c *catalog) has(model string) bool {
 }
 
 // initialSelection uses only an available saved choice or an explicit launcher
-// default. Effort belongs to the saved model and never carries to a fallback.
-func (c *catalog) initialSelection(saved modelSelection, fallback string) (modelSelection, error) {
+// default. An empty model can still be resolved by an explicit setup entry.
+// Effort belongs to the saved model and never carries to a fallback.
+func (c *catalog) initialSelection(saved modelSelection, fallback string) modelSelection {
 	if c.has(saved.model) {
 		if !c.reasons(saved.model) || !validEffort(saved.effort) {
 			saved.effort = effortDefault
 		}
-		return saved, nil
+		return saved
 	}
 	if c.has(fallback) {
-		return modelSelection{model: fallback, effort: effortDefault}, nil
+		return modelSelection{model: fallback, effort: effortDefault}
 	}
-	return modelSelection{}, errNoInitialModel
+	return modelSelection{effort: effortDefault}
 }
 
 // contextLength is the model's context window, or 0 if unknown.

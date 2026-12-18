@@ -1,6 +1,6 @@
 # ADR 0039: Require a usable model at session setup
 
-- Status: accepted
+- Status: accepted, extended by [ADR 0043](0043-initial-session-options.md) for explicit initial choices
 - Date: 2026-11-27
 - Issue: [#227](https://github.com/anesthetised/acplause/issues/227)
 - Protocol: [ACP v2 beta.4 config defaults](https://github.com/agentclientprotocol/agent-client-protocol/blob/840484ff59b3deb1314d1a74e351cd16ef052b30/docs/protocol/v2/session-config-options.mdx#default-values-and-graceful-degradation)

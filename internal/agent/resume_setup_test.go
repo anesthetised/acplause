@@ -41,7 +41,8 @@ func TestCancelledColdResumePreservesDirectories(t *testing.T) {
 	c.ok(acp.MethodSessionClose, map[string]any{"sessionId": created.SessionID}, nil)
 	response := c.send(acp.MethodSessionResume, map[string]any{
 		"sessionId": created.SessionID, "cwd": cwd, "additionalDirectories": []string{newDir},
-		"mcpServers": []map[string]any{{"type": "http", "name": "bad", "url": peer.URL}},
+		"configOptions": []map[string]string{{"configId": "model", "type": "id", "value": "r"}},
+		"mcpServers":    []map[string]any{{"type": "http", "name": "bad", "url": peer.URL}},
 	})
 	select {
 	case <-entered:
@@ -55,6 +56,11 @@ func TestCancelledColdResumePreservesDirectories(t *testing.T) {
 	l, err := c.agent.cfg.Store.Acquire(context.Background(), created.SessionID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var preview acp.SessionOptionsResponse
+	c.ok(acp.MethodSessionOptions, map[string]any{"cwd": cwd}, &preview)
+	if l.Model != "m" || preview.ConfigOptions[0].CurrentValue != "m" {
+		t.Fatalf("cancelled restore changed model: stored %q, preview %+v", l.Model, preview)
 	}
 	if !slices.Equal(l.Dirs, []string{oldDir}) {
 		t.Fatalf("failed resume persisted directories: got %v; want %v", l.Dirs, []string{oldDir})

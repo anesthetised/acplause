@@ -4,8 +4,28 @@
 
 ## Model and reasoning selection
 
-The client receives the effective model and the available choices in
-`session/new` and can change the model with `session/set_config_option`.
+Clients can call `session/options` with a workspace path (`cwd`) and optional
+`additionalDirectories` to preview settings and slash commands. Include
+`sessionId` to preview an existing session. This leaves the session, history
+and ownership unchanged and skips MCP startup.
+
+Clients can send `configOptions` on `session/new` or `session/resume`.
+Entries apply in order, so put the model before its reasoning and speed
+settings. For example, a client that knows a model ID can send this array
+even if discovery has no usable default.
+
+```json
+[
+  {"configId": "model", "type": "id", "value": "provider/model"},
+  {"configId": "reasoning_effort", "type": "id", "value": "high"}
+]
+```
+
+The setup response gives the effective settings. Unknown options,
+mismatched option types and unavailable values are ignored. Malformed
+entries, unsupported value types and duplicate IDs fail setup with
+`-32602`. Clients can change settings later with `session/set_config_option`.
+
 Catalogs with multiple model-ID namespaces use labeled groups (for example
 `openai/…` and `anthropic/…`). Unprefixed IDs appear under "Other models".
 Single-group catalogs stay flat. See
@@ -16,10 +36,11 @@ effort across restarts and editor windows in the same data directory. A cold
 resume prefers that session's own saved model and effort. If the relevant
 model is missing or unavailable, setup uses the configured
 [`ACPLAUSE_DEFAULT_MODEL`](configuration.md#default-model) with the provider's
-default reasoning effort. If neither choice is usable, setup fails with
-instructions to configure a default. A restored session saves its replacement
-model in that session. Only explicit client changes update the remembered
-choice. See [ADR 0039](adr/0039-model-default-policy.md).
+default reasoning effort. If neither choice is usable, discovery returns
+`-32603` and setup requires an explicit available model. A restored session
+saves its replacement model in that session. Successful setup remembers
+accepted model or effort entries just like later explicit selections.
+See [ADR 0043](adr/0043-initial-session-options.md).
 
 If the provider's catalog cannot be loaded or contains no models with tool
 support, setup fails and the next request retries the list. A loaded list is
@@ -29,7 +50,8 @@ cold resumes after a successful reload see the new list. Open sessions keep
 their list and selected model. A failed reload keeps the previous list and
 logs a warning.
 
-When a client changes a setting, it receives a `config_option_update` followed
+When `session/set_config_option` changes a setting, the client receives a
+`config_option_update` followed
 by the setter response. Both carry the same complete list, including reasoning
 effort options for the selected model. Selecting the current value returns the
 complete list with no new notification. See [ADR 0040](adr/0040-client-configuration-updates.md).
@@ -61,11 +83,12 @@ Plan permits only `read_file`, `list_dir`, `search_code`, `get_instructions`,
 (including inspection commands) and all external MCP tool calls, even those
 marked read-only, before requesting permission or executing them. Build
 restores the usual tools and client-owned approval policy. Mode survives
-resume and restarts for that session; new sessions always start in Build,
+resume and restarts for that session; new sessions default to Build,
 independently of remembered model and reasoning preferences.
 
-A mode change requires an idle session with no queued prompts or pending
-setup. While work, permissions or resume/setup are pending, a different mode
+A busy session ignores an initial mode change during resume. A later mode
+change through `session/set_config_option` requires an idle session with no
+queued prompts or pending setup. While work, permissions or resume/setup are pending, a different mode
 is rejected with `-32602`: cancel or wait for completion, then retry. The
 idle update ends the turn: the mode can change while its final save finishes.
 Selecting the current mode is idempotent. Plan is an agent tool policy, not an OS

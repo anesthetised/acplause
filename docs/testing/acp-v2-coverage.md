@@ -22,7 +22,7 @@ implemented, parked by the maintainer (needs a design decision first);
 | Method | Direction | Status | Evidence |
 | --- | --- | --- | --- |
 | `initialize` | client→agent | Covered | `e2e/protocol_test.go`, `internal/acp/acp_test.go` |
-| `session/options` | client→agent | Unsupported | [#249](https://github.com/anesthetised/acplause/issues/249) tracks `session.options` and initial configuration on new and resumed sessions. |
+| `session/options` | client→agent | Covered | Read-only discovery and initial values on new and resumed sessions ([e2e](../../e2e/session_options_test.go), [handlers](../../internal/agent/options_test.go), ADR 0043). |
 | `session/new` | client→agent | Covered | `e2e/sessions_test.go`, `internal/agent/methods_test.go` |
 | `session/prompt` | client→agent | Covered | `e2e/lifecycle_test.go`, `e2e/prompt_images_test.go`, `e2e/prompt_retries_test.go` |
 | `session/cancel` | client→agent | Covered | `e2e/lifecycle_test.go`, `internal/agent/queue_test.go` |
@@ -128,8 +128,9 @@ resumes, replay ordering, and omitted or null prompts.
 Session setup advertises an effective model from the available catalog. New
 sessions prefer the remembered choice and cold resumes prefer their saved
 model. Both use `ACPLAUSE_DEFAULT_MODEL` when the saved choice is unavailable.
-Setup fails if neither choice is usable. Tests cover first prompts without a
-setter, restored selections, and failed restores that preserve history.
+Since beta.8 an explicit initial model can also satisfy setup when neither
+choice is usable. Discovery still requires a usable starting model.
+[Initial settings](../../e2e/session_options_test.go) · [ADR 0043](../adr/0043-initial-session-options.md) ·
 [ADR 0039](../adr/0039-model-default-policy.md) · [Stdio tests](../../e2e/selection_test.go) · [Alpha.9 defaults][alpha-defaults] · [Beta.4 defaults][beta-defaults]
 
 Prompt retries share one insertion and retain the original message ID across

@@ -53,6 +53,15 @@ type Session struct {
 	State     string // foreground state as last saved
 }
 
+// SessionOptions is the stored configuration and ownership of a session.
+type SessionOptions struct {
+	Cwd    string
+	Model  string
+	Effort string
+	Mode   string
+	Owned  bool // like Loaded.AlreadyOwned, expiry alone does not change ownership
+}
+
 // Row is one history or transcript entry at its position.
 type Row struct {
 	Seq  int
@@ -275,6 +284,18 @@ func (s *Store) Save(ctx context.Context, sess Session, history, transcript []Ro
 		}
 		return nil
 	})
+}
+
+// SessionOptions reads one snapshot without taking or renewing the lease,
+// even when another process is working on the session.
+func (s *Store) SessionOptions(ctx context.Context, id string) (SessionOptions, error) {
+	var opts SessionOptions
+	err := s.db.QueryRowContext(ctx, `SELECT cwd, model, effort, mode, owner = ? FROM sessions WHERE id = ?`, s.owner, id).
+		Scan(&opts.Cwd, &opts.Model, &opts.Effort, &opts.Mode, &opts.Owned)
+	if errors.Is(err, sql.ErrNoRows) {
+		return SessionOptions{}, ErrNotFound
+	}
+	return opts, err
 }
 
 // CheckOwner verifies that this process still holds the row without changing its lease.

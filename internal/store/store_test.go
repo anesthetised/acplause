@@ -126,6 +126,42 @@ func TestSaveReplacesHistorySuffix(t *testing.T) {
 	}
 }
 
+func TestSessionOptionsReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	a, b := open(t, dir, "a"), open(t, dir, "b")
+	a.now = func() time.Time { return time.Now().Add(-2 * leaseTTL) }
+	local := session("local", "idle")
+	local.Mode = "plan"
+	if err := a.Create(ctx, local); err != nil {
+		t.Fatal(err)
+	}
+	a.now = time.Now // The expired lease still names a as owner.
+	if err := b.Create(ctx, session("busy", "running")); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Create(ctx, session("idle", "idle")); err != nil {
+		t.Fatal(err)
+	}
+
+	// Make entry loads and writes (including lease changes) fail.
+	a.db.SetMaxOpenConns(1)
+	if _, err := a.db.ExecContext(ctx, `DROP TABLE history; DROP TABLE transcript; PRAGMA query_only = ON`); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"busy", "idle", "local"} {
+		want := SessionOptions{Cwd: "/w", Model: "m", Effort: "default", Mode: "build"}
+		if id == "local" {
+			want.Mode, want.Owned = "plan", true
+		}
+		if got, err := a.SessionOptions(ctx, id); err != nil || got != want {
+			t.Errorf("SessionOptions(%q) = %+v, %v, want %+v", id, got, err, want)
+		}
+	}
+	if _, err := a.SessionOptions(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown session: %v", err)
+	}
+}
+
 func TestOwnershipBetweenProcesses(t *testing.T) {
 	dir := t.TempDir()
 	a, b := open(t, dir, "a"), open(t, dir, "b")
