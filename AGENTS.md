@@ -39,10 +39,13 @@ without writing a new ADR.
   Conventional Commits and appropriate `Co-Authored-By` trailers. Commits and
   pushes of work branches need no separate approval. Open PRs for completed
   issues and link them using the repository's PR conventions. Watch CI and fix
-  failures caused by the change. The parent may merge with a merge commit
-  without separate approval once CI is green on the current PR head and any
-  required reviews are satisfied. Force-pushing, pushing directly to `main`
-  and deleting branches still need an explicit user request.
+  failures caused by the change.
+- Use squash merge for PRs. The parent may merge without separate approval
+  once CI is green on the current PR head and all required reviews are
+  satisfied. Use a Conventional Commit title for the squash commit and
+  preserve any breaking change notes and `Co-Authored-By` trailers.
+- Force-pushing, pushing directly to `main` and deleting branches still
+  require an explicit user request.
 - Preserve unrelated and uncommitted work. Treat files as shared state and
   assign non-overlapping edits to concurrent agents.
 - Use CI, maintain documentation, add meaningful tests, and preserve required
