@@ -2,8 +2,8 @@
 
 This matrix tracks [#157](https://github.com/anesthetised/acplause/issues/157)
 against the ACP [schema](../../testdata/schema/v2/schema.json) from
-[2.0.0-beta.7](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.7)
-at commit `2326d480`. See the [schema pin](../../testdata/schema/v2/VERSION)
+[2.0.0-beta.8](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.8)
+at commit `0514d64f`. See the [schema pin](../../testdata/schema/v2/VERSION)
 and the historical beta.4 audit below.
 The [T3 smoke record](t3-first-class-smoke.md) tracks actual client rendering.
 
@@ -22,6 +22,7 @@ implemented, parked by the maintainer (needs a design decision first);
 | Method | Direction | Status | Evidence |
 | --- | --- | --- | --- |
 | `initialize` | client→agent | Covered | `e2e/protocol_test.go`, `internal/acp/acp_test.go` |
+| `session/options` | client→agent | Unsupported | [#249](https://github.com/anesthetised/acplause/issues/249) tracks `session.options` and initial configuration on new and resumed sessions. |
 | `session/new` | client→agent | Covered | `e2e/sessions_test.go`, `internal/agent/methods_test.go` |
 | `session/prompt` | client→agent | Covered | `e2e/lifecycle_test.go`, `e2e/prompt_images_test.go`, `e2e/prompt_retries_test.go` |
 | `session/cancel` | client→agent | Covered | `e2e/lifecycle_test.go`, `internal/agent/queue_test.go` |
@@ -61,7 +62,7 @@ implemented, parked by the maintainer (needs a design decision first);
 | `config_option_update` | Covered for client setters | [Ordered complete snapshots](../../e2e/config_updates_test.go); agent-initiated catalog changes remain in #144 |
 | `session_info_update` | Covered | `e2e/sessions_test.go` |
 | `replay_complete` | Covered | `e2e/replay_test.go`, `internal/agent/resume_setup_test.go` |
-| `usage_update` | Covered for complete updates | [Beta.7](https://github.com/agentclientprotocol/agent-client-protocol/blob/2326d480c710350a8fc88c6b73e759befccec3f2/docs/protocol/v2/prompt-lifecycle.mdx#session-usage-updates) allows partial updates. acplause sends `used`, `size` and `cost` together (`e2e/lifecycle_test.go`, `e2e/usage_test.go`). |
+| `usage_update` | Covered for complete updates | [Beta.8](https://github.com/agentclientprotocol/agent-client-protocol/blob/0514d64fa228df0b9def0446829d49046fc2e0f4/docs/protocol/v2/prompt-lifecycle.mdx#session-usage-updates) allows partial updates. acplause sends `used`, `size` and `cost` together (`e2e/lifecycle_test.go`, `e2e/usage_test.go`). |
 | `notice` | Covered | `e2e/turn_timeout_test.go`, `e2e/store_test.go` |
 | `compaction_update` | Covered | `e2e/compaction_test.go`, `e2e/commands_test.go` |
 | `compaction_summary_chunk` | Deferred #149 | snapshot form only |
