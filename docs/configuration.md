@@ -51,7 +51,10 @@ disk uses it when its saved model is missing or unavailable. Both cases use
 the provider's default reasoning effort for the fallback. A session already
 open in the same process keeps its selection when reattached.
 
-On a fresh data directory, session creation requires a valid launcher default.
+On a fresh data directory, `session/options` needs a valid launcher default
+to show the available models. A client that knows a tool-capable model ID
+can supply it directly in [initial settings](usage.md#model-and-reasoning-selection)
+on creation or resume, even without a launcher default.
 Once a client saves an explicit model choice, that choice takes precedence on
 future new sessions while it stays available. An empty environment value leaves
 the launcher default unset.

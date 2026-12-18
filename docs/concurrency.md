@@ -144,7 +144,7 @@ Per connection:
 | Catalog load | `agent.New` (`go a.catalog()`), then one per load or stale reload in `cacheCatalog` | the load finishes (bounded by `catalogTimeout`) |
 | Lease renewal | `agent.New` → `Agent.renewLeases` | `Agent.ctx` is cancelled |
 | Selection save, chained in request order | `Agent.rememberSelection` | its save finishes |
-| `session/new`, `session/list` work | `Agent.newSession`, `Agent.listSessions`; tracked by `Agent.jobs` | reply settled |
+| `session/new`, `session/options`, `session/list` work | `Agent.newSession`, `Agent.sessionOptions`, `Agent.listSessions`; tracked by `Agent.jobs` | reply settled |
 | One per `sessionOperation` | `Agent.startOperation`; tracked by `Agent.jobs` | its work and `done` |
 | Session closers | `Agent.Shutdown`, `Agent.dropLocked`, `Agent.acquire` | `Session.Close` returns |
 
@@ -188,6 +188,7 @@ when it is answered, on `$/cancel_request`, or when `Serve` returns.
 | `initialize` | the handler on the read loop |
 | `session/set_config_option` | the session operation worker for admitted setters |
 | `session/new` | the goroutine in `Agent.newSession` |
+| `session/options` | the goroutine in `Agent.sessionOptions` |
 | `session/list` | the job in `Agent.listSessions` |
 | `session/resume` | the operation goroutine (`Agent.resumeSession`) |
 | `session/close`, `session/delete` | the operation goroutine, or the close handler when there is no active session or earlier work to wait for. Close settles after cleanup even when cancelled. Delete may reject a cancelled waiter early and still runs terminal cleanup |
@@ -284,6 +285,12 @@ pending resume publishes afterwards.
   published late, closes it and releases the lease. `delete` also removes
   the record. A cancelled close returns `-32800` after its predecessor, active
   worker and lease release finish.
+- **Session options.** A query captures the preceding preference write
+  (new session) or operation (existing session) on the reader. Its worker
+  waits off-loop and reads a snapshot without acquiring a lease. Live
+  settings are used only for a locally owned, active session. Setup with
+  explicit model or effort entries reserves a preference write at receipt.
+  Only an accepted choice from successful setup supplies a value.
 - **Set config option.** The reader reserves ordering and an output obligation.
   The worker waits for preceding operations, then mutates and captures the
   complete snapshot under `Session.mu`. A mode change still checks the
@@ -301,7 +308,10 @@ catalog and restoring happen after both are released.
 
 - **Continuously owned live session** (`Store.Acquire` reports it already
   owned and it is not lost): the same `Session` is reused and a running turn
-  continues. `Session.syncResume` builds the new toolbox and prepares MCP
+  continues. Initial settings apply to a copy of the live configuration
+  before replay. The operation chain serializes setters and prompt admission
+  behind setup. The copy becomes visible with the roots and MCP commit.
+  `Session.syncResume` builds the new toolbox and prepares MCP
   servers unlocked. `Agent.publishWarm` checks durable ownership before the
   commit under `Session.mu` and retires the stale generation on loss.
   A toolbox the worker has

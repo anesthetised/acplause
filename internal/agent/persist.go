@@ -21,6 +21,7 @@ import (
 type Store interface {
 	Create(ctx context.Context, sess store.Session) error
 	Save(ctx context.Context, sess store.Session, history, transcript []store.Row, cancelled func() bool) error
+	SessionOptions(ctx context.Context, id string) (store.SessionOptions, error)
 	CheckOwner(ctx context.Context, id string) error
 	Acquire(ctx context.Context, id string) (*store.Loaded, error)
 	Renew(ctx context.Context, ids []string) (lost []string, err error)

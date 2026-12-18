@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -226,6 +227,7 @@ func (a *Agent) Methods() jsonrpc.Methods {
 		AcceptNotification: func() bool { return a.initialized },
 		Requests: map[string]jsonrpc.Handler{
 			acp.MethodInitialize:       a.initialize,
+			acp.MethodSessionOptions:   jsonrpc.Handle(a.sessionOptions),
 			acp.MethodSessionNew:       jsonrpc.Handle(a.newSession),
 			acp.MethodSessionPrompt:    jsonrpc.Handle(a.prompt),
 			acp.MethodSessionList:      jsonrpc.Handle(a.listSessions),
@@ -296,6 +298,7 @@ func (a *Agent) initialize(_ context.Context, params json.RawMessage) (any, erro
 				Prompt:                &acp.PromptCapabilities{EmbeddedContext: &acp.Supported{}, Image: &acp.Supported{}},
 				AdditionalDirectories: &acp.Supported{},
 				Delete:                &acp.Supported{},
+				Options:               &acp.Supported{},
 			},
 		},
 	}
@@ -310,41 +313,29 @@ func (a *Agent) initialize(_ context.Context, params json.RawMessage) (any, erro
 func (a *Agent) newSession(ctx context.Context, req acp.NewSessionRequest) (any, error) {
 	reply := jsonrpc.NewReply(ctx)
 	saved := a.pendingSelection()
+	done := make(chan struct{})
+	opts := a.setupOptions(req.ConfigOptions, done)
 	a.jobs.Add(1)
 	go func() {
 		defer a.jobs.Done()
-		if saved != nil {
-			select {
-			case <-saved:
-			case <-ctx.Done():
-				reply.Reject(acp.ErrRequestCancelled())
-				return
-			case <-a.ctx.Done():
-				reply.Reject(acp.ErrRequestCancelled())
-				return
-			}
+		defer close(done)
+		if err := a.waitForPriorChange(ctx, saved); err != nil {
+			reply.Reject(err)
+			return
 		}
-		c, err := a.catalog()
+		c, err := a.loadCatalog(ctx)
+		if err != nil {
+			reply.Reject(err)
+			return
+		}
+		choice := c.initialSelection(a.savedSelection(ctx), a.cfg.DefaultModel)
+		cfg, err := opts.apply(c, sessionConfig{modelSelection: choice, mode: modeBuild}, false)
 		if ctx.Err() != nil || a.ctx.Err() != nil {
 			reply.Reject(acp.ErrRequestCancelled())
 			return
 		}
 		if err != nil {
-			reply.Reject(turnError(err))
-			return
-		}
-		model, effort, err := a.cfg.Store.Selection(ctx)
-		if ctx.Err() != nil || a.ctx.Err() != nil {
-			reply.Reject(acp.ErrRequestCancelled())
-			return
-		}
-		if err != nil {
-			a.cfg.Log.Warn("loading last model selection", "err", err)
-			model, effort = "", ""
-		}
-		choice, err := c.initialSelection(modelSelection{model, effort}, a.cfg.DefaultModel)
-		if err != nil {
-			reply.Reject(turnError(err))
+			reply.Reject(err)
 			return
 		}
 		s, err := newSession(a.ctx, a.deps, c, req.Cwd, req.AdditionalDirectories)
@@ -352,7 +343,10 @@ func (a *Agent) newSession(ctx context.Context, req acp.NewSessionRequest) (any,
 			reply.Reject(acp.ErrInvalidParams("cannot open workspace: %v", err))
 			return
 		}
-		s.model, s.effort = choice.model, choice.effort
+		s.sessionConfig = cfg
+		if s.mode != modeBuild {
+			s.history[0].Content = systemPrompt(s.cwd, s.dirs, s.instructions, s.mode)
+		}
 		change, err := s.mcp.Prepare(ctx, mcpConfigs(req.MCPServers))
 		if err == nil {
 			err = change.Commit()
@@ -397,6 +391,7 @@ func (a *Agent) newSession(ctx context.Context, req acp.NewSessionRequest) (any,
 		}
 		a.sessions[s.id] = s
 		a.mu.Unlock()
+		opts.preference = opts.accepted
 		reply.Resolve(acp.NewSessionResponse{SessionID: s.id, ConfigOptions: s.ConfigOptions(), AvailableCommands: availableCommands()})
 		s.reportMCPSetup(a.ctx, failures, len(req.MCPServers), owed)
 	}()
@@ -550,18 +545,19 @@ func (a *Agent) resumeSession(ctx context.Context, req acp.ResumeSessionRequest)
 		op.owed = a.deps.replays.owe(req.SessionID)
 	}
 	op.replay = r
+	opts := a.setupOptions(req.ConfigOptions, op.done)
 	a.startOperation(req.SessionID, op, func(ctx context.Context) error {
 		if op.replay != nil && live != nil {
 			op.replay.snapshot(live)
 		}
-		return a.resume(ctx, req, op)
+		return a.resume(ctx, req, op, opts)
 	})
 	return op.reply, nil
 }
 
 // resume keeps a restored session private until setup succeeds.
-func (a *Agent) resume(ctx context.Context, req acp.ResumeSessionRequest, op *sessionOperation) (err error) {
-	s, restored, err := a.open(ctx, req.SessionID, req.Cwd, req.AdditionalDirectories)
+func (a *Agent) resume(ctx context.Context, req acp.ResumeSessionRequest, op *sessionOperation, opts *setupOptions) (err error) {
+	s, restored, err := a.open(ctx, req.SessionID, req.Cwd, req.AdditionalDirectories, opts)
 	if err != nil {
 		return err
 	}
@@ -574,10 +570,21 @@ func (a *Agent) resume(ctx context.Context, req acp.ResumeSessionRequest, op *se
 		}()
 	}
 	var guard func(func() error) error
+	var next *sessionConfig
 	if !restored {
+		if len(opts.entries) > 0 {
+			s.mu.Lock()
+			current, busy := s.sessionConfig, s.busyLocked()
+			s.mu.Unlock()
+			cfg, err := opts.apply(s.catalog, current, busy)
+			if err != nil {
+				return err
+			}
+			next = &cfg
+		}
 		guard = func(publish func() error) error { return a.publishWarm(ctx, s, publish) }
 	}
-	failures, err := s.syncResume(ctx, req.AdditionalDirectories, req.MCPServers, op.replay, op.owed, guard)
+	failures, err := s.syncResume(ctx, req.AdditionalDirectories, req.MCPServers, next, op.replay, op.owed, guard)
 	if err != nil {
 		return err
 	}
@@ -594,6 +601,7 @@ func (a *Agent) resume(ctx context.Context, req acp.ResumeSessionRequest, op *se
 		}
 		result = jsonrpc.OnWrite(result, s.beginWrite, s.endWrite)
 	}
+	opts.preference = opts.accepted
 	if len(failures) == 0 {
 		op.resolveSetup(result)
 	} else {
@@ -654,7 +662,7 @@ func (a *Agent) publishRestored(ctx context.Context, s *Session) error {
 // Only acquire runs under ownershipMu. The first catalog load can wait on the
 // provider for catalogTimeout, which must not delay lease renewal; the session
 // stays private until publishRestored, so nothing else can observe it meanwhile.
-func (a *Agent) open(ctx context.Context, id, cwd string, dirs []string) (*Session, bool, error) {
+func (a *Agent) open(ctx context.Context, id, cwd string, dirs []string, opts *setupOptions) (*Session, bool, error) {
 	cached, l, err := a.acquire(ctx, id, cwd)
 	if l == nil || err != nil {
 		return cached, false, err
@@ -664,27 +672,25 @@ func (a *Agent) open(ctx context.Context, id, cwd string, dirs []string) (*Sessi
 		// replacement state. Its process-owned lease is now ours to keep.
 		cached.Close()
 	}
-	c, err := a.catalog()
-	if ctx.Err() != nil || a.ctx.Err() != nil {
-		a.releaseID(id)
-		return nil, false, acp.ErrRequestCancelled()
-	}
+	c, err := a.loadCatalog(ctx)
 	if err != nil {
 		a.releaseID(id)
-		return nil, false, turnError(err)
+		return nil, false, err
 	}
-	choice, err := c.initialSelection(modelSelection{l.Model, l.Effort}, a.cfg.DefaultModel)
+	choice := c.initialSelection(modelSelection{l.Model, l.Effort}, a.cfg.DefaultModel)
+	cfg, err := opts.apply(c, sessionConfig{modelSelection: choice, mode: cmp.Or(l.Mode, modeBuild)}, false)
 	if err != nil {
 		a.releaseID(id)
-		return nil, false, turnError(err)
+		return nil, false, err
 	}
-	l.Model, l.Effort = choice.model, choice.effort
+	l.Model, l.Effort, l.Mode = cfg.model, cfg.effort, cfg.mode
 	l.Dirs = dirs
 	s, err := restoreSession(a.ctx, a.deps, c, l)
 	if err != nil {
 		a.releaseID(id)
 		return nil, false, acp.ErrInvalidParams("cannot restore the session: %v", err)
 	}
+	s.fast = cfg.fast
 	return s, true, nil
 }
 
@@ -960,7 +966,7 @@ func (a *Agent) pendingSelection() <-chan struct{} {
 type modelSelection struct{ model, effort string }
 
 // rememberSelection queues writes in request order across all sessions.
-// Background session saves and resume never change this user preference.
+// Only explicit, accepted client choices change this user preference.
 func (a *Agent) rememberSelection(ready <-chan struct{}, choice *modelSelection) {
 	done := make(chan struct{})
 	a.mu.Lock()

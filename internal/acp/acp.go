@@ -17,6 +17,7 @@ const ProtocolVersion = 2
 // Method names.
 const (
 	MethodInitialize       = "initialize"
+	MethodSessionOptions   = "session/options"
 	MethodSessionNew       = "session/new"
 	MethodSessionPrompt    = "session/prompt"
 	MethodSessionCancel    = "session/cancel"

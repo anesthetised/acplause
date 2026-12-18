@@ -47,8 +47,10 @@ See [ADR 0033](adr/0033-prompt-idempotency-keys.md).
 directory. `session/resume` restores their conversation history and settings.
 When opening a session from disk, its usable saved model takes precedence over
 the [launcher default](configuration.md#default-model). A successful fallback
-saves the replacement on the session. When neither choice is usable, resume
-fails and keeps the saved session and history available for retry.
+saves the replacement on the session. A client can override either choice
+or replace an unavailable model through [initial settings](usage.md#model-and-reasoning-selection).
+If no usable model remains, resume fails and keeps the session and history
+available for retry.
 `session/close` cancels work and releases the session in this process. Its
 pending permission cancellations and final foreground updates precede the reply.
 A cancelled close replies with `-32800` after cleanup and lease release. The

@@ -66,26 +66,23 @@ type Session struct {
 	mcp           *mcp.Manager
 	toolbox       *tools.Toolbox
 	activeToolbox *tools.Toolbox // retained by the single worker during a tool or instruction read
-	model         string
-	mode          string
-	effort        string
-	fast          bool // opt-in for the current model in this live session
-	title         string
-	updatedAt     time.Time
-	cost          float64         // cumulative USD
-	history       []llm.Message   // what the model sees
-	transcript    []acp.Update    // what the client saw, for replay
-	planID        string          // current accepted turn's plan; empty until its first update
-	planIndex     map[string]int  // plan IDs to their first transcript positions; rebuilt on restore
-	state         acp.StateUpdate // last reported foreground state
-	queue         []*submission   // prompts not yet inserted
-	worker        chan struct{}   // closed when the running worker exits; nil when idle
-	claimed       bool            // a prompt left the queue and its turn has not ended
-	stopTurn      context.CancelCauseFunc
-	rejections    sync.WaitGroup // queued replies detached under mu, settled before Close returns
-	setupOutput   sync.WaitGroup // new and in-process setup warnings that Close must join
-	closeOnce     sync.Once      // renewal, resume and close can join the same retiring generation
-	closed        bool
+	sessionConfig
+	title       string
+	updatedAt   time.Time
+	cost        float64         // cumulative USD
+	history     []llm.Message   // what the model sees
+	transcript  []acp.Update    // what the client saw, for replay
+	planID      string          // current accepted turn's plan; empty until its first update
+	planIndex   map[string]int  // plan IDs to their first transcript positions; rebuilt on restore
+	state       acp.StateUpdate // last reported foreground state
+	queue       []*submission   // prompts not yet inserted
+	worker      chan struct{}   // closed when the running worker exits; nil when idle
+	claimed     bool            // a prompt left the queue and its turn has not ended
+	stopTurn    context.CancelCauseFunc
+	rejections  sync.WaitGroup // queued replies detached under mu, settled before Close returns
+	setupOutput sync.WaitGroup // new and in-process setup warnings that Close must join
+	closeOnce   sync.Once      // renewal, resume and close can join the same retiring generation
+	closed      bool
 
 	terminalOutput *outputObligation // owned by the retiring generation until its last update
 
@@ -183,8 +180,7 @@ func newSession(parent context.Context, d deps, c *catalog, cwd string, dirs []s
 		dirs:           dirs,
 		toolbox:        toolbox,
 		mcp:            mcp.New(ctx, cwd, d.log),
-		mode:           modeBuild,
-		effort:         effortDefault,
+		sessionConfig:  sessionConfig{mode: modeBuild, modelSelection: modelSelection{effort: effortDefault}},
 		updatedAt:      time.Now(),
 		history:        []llm.Message{{Role: llm.RoleSystem, Content: systemPrompt(cwd, dirs, "", modeBuild)}},
 		state:          acp.StateUpdate{State: acp.StateIdle},
@@ -373,7 +369,7 @@ func (s *Session) Resume(ctx context.Context, dirs []string, servers []acp.MCPSe
 	} else {
 		owed = s.deps.replays.owe(s.id)
 	}
-	failures, err := s.syncResume(ctx, dirs, servers, r, owed, nil)
+	failures, err := s.syncResume(ctx, dirs, servers, nil, r, owed, nil)
 	if r != nil && err != nil {
 		err = r.finish(ctx, err)
 	}
@@ -389,7 +385,7 @@ func (s *Session) Resume(ctx context.Context, dirs []string, servers []acp.MCPSe
 
 // syncResume captures metadata and state in the live stream, so newer values
 // cannot be overwritten while history is being delivered.
-func (s *Session) syncResume(ctx context.Context, dirs []string, servers []acp.MCPServer, r *historyReplay, owed *outputObligation, guard func(func() error) error) ([]mcp.SetupFailure, error) {
+func (s *Session) syncResume(ctx context.Context, dirs []string, servers []acp.MCPServer, next *sessionConfig, r *historyReplay, owed *outputObligation, guard func(func() error) error) ([]mcp.SetupFailure, error) {
 	if r != nil && r.session != s {
 		r.snapshot(s)
 	}
@@ -436,16 +432,24 @@ func (s *Session) syncResume(ctx context.Context, dirs []string, servers []acp.M
 		if err := change.Commit(); err != nil {
 			return false, acp.ErrInvalidParams("cannot configure session: %v", err)
 		}
+		previous := s.sessionConfig
+		if next != nil {
+			s.sessionConfig = *next
+		}
 		if toolbox != nil {
 			old = s.toolbox
 			s.toolbox, s.dirs = toolbox, dirs
 			toolbox = nil
 			clear(s.shellDecisions)
 			s.rootsGen++
-			s.history[0].Content = systemPrompt(s.cwd, dirs, s.instructions, s.mode)
 			if old == s.activeToolbox {
 				old = nil
 			}
+		}
+		if changed || previous.mode != s.mode {
+			s.history[0].Content = systemPrompt(s.cwd, dirs, s.instructions, s.mode)
+		}
+		if changed || previous.mode != s.mode || previous.modelSelection != s.modelSelection {
 			s.flushAsync()
 		}
 		failures = change.Failures()
@@ -516,13 +520,19 @@ func (s *Session) closeToolbox(tb *tools.Toolbox) {
 func (s *Session) ConfigOptions() []acp.ConfigOption {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.configOptionsLocked()
+	return s.sessionConfig.options(s.catalog)
 }
 
-// configOptionsLocked captures a complete snapshot under s.mu.
-func (s *Session) configOptionsLocked() []acp.ConfigOption {
-	options := s.catalog.options(s.model, s.effort, s.mode)
-	if s.catalog.speed(s.model) != 0 {
+// sessionConfig is copied for setup so a failed replay cannot leak changes.
+type sessionConfig struct {
+	modelSelection
+	mode string
+	fast bool // opt-in for the current model in this live session
+}
+
+func (s sessionConfig) options(c *catalog) []acp.ConfigOption {
+	options := c.options(s.model, s.effort, s.mode)
+	if c.speed(s.model) != 0 {
 		options = append(options, acp.ConfigOption{
 			ConfigID: configSpeed, Name: "Fast mode", Category: acp.CategorySpeed, Type: acp.ConfigTypeBoolean,
 			CurrentValue: s.fast, Description: "Request faster responses. The provider may charge a higher rate.",
@@ -540,65 +550,78 @@ type configSnapshot struct {
 // setConfigOption captures the full advertised snapshot at the mutation.
 // The caller owns the operation reservation and publishes outside mu.
 func (s *Session) setConfigOption(ctx context.Context, id, valueType string, raw json.RawMessage, setupPending bool) (configSnapshot, error) {
-	var value string
-	var fast *bool
-	if id == configSpeed {
-		if valueType != acp.ConfigValueBoolean || json.Unmarshal(raw, &fast) != nil || fast == nil {
-			return configSnapshot{}, acp.ErrInvalidParams("%s takes a boolean value", id)
-		}
-	} else if valueType != acp.ConfigValueID || json.Unmarshal(raw, &value) != nil {
-		return configSnapshot{}, acp.ErrInvalidParams("%s takes an id value", id)
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ctx.Err() != nil || s.closed || s.lost || s.activation.Load() != activationActive {
 		return configSnapshot{}, acp.ErrRequestCancelled()
 	}
-	old := modelSelection{s.model, s.effort}
-	oldMode, oldFast := s.mode, s.fast
+	old := s.sessionConfig
+	if err := s.sessionConfig.set(s.catalog, id, valueType, raw, setupPending || s.busyLocked()); err != nil {
+		return configSnapshot{}, err
+	}
+	if s.mode != old.mode {
+		s.history[0].Content = systemPrompt(s.cwd, s.dirs, s.instructions, s.mode)
+	}
+	changed := old != s.sessionConfig
+	if id != configSpeed && (changed || id != configMode) {
+		s.flushAsync()
+	}
+	return configSnapshot{s.sessionConfig.options(s.catalog), s.modelSelection, changed}, nil
+}
+
+// The worker outlives the turn while it saves. Only a claimed turn is busy.
+func (s *Session) busyLocked() bool {
+	return s.claimed || len(s.queue) > 0 || s.state.State != acp.StateIdle
+}
+
+// set is shared by individual setters and ordered setup entries. It changes
+// the receiver only if the entry is available in the current configuration.
+func (s *sessionConfig) set(c *catalog, id, valueType string, raw json.RawMessage, busy bool) error {
+	var value string
+	var fast *bool
+	if id == configSpeed {
+		if valueType != acp.ConfigValueBoolean || json.Unmarshal(raw, &fast) != nil || fast == nil {
+			return acp.ErrInvalidParams("%s takes a boolean value", id)
+		}
+	} else if valueType != acp.ConfigValueID || json.Unmarshal(raw, &value) != nil {
+		return acp.ErrInvalidParams("%s takes an id value", id)
+	}
 	switch id {
 	case configMode:
 		if value != modeBuild && value != modePlan {
-			return configSnapshot{}, acp.ErrInvalidParams("unknown execution mode %q", value)
+			return acp.ErrInvalidParams("unknown execution mode %q", value)
 		}
 		if s.mode != value {
-			// The worker outlives the turn while it saves; only a claimed turn is busy.
-			if setupPending || s.claimed || len(s.queue) > 0 || s.state.State != acp.StateIdle {
-				return configSnapshot{}, acp.ErrInvalidParams("cannot change mode while the session is busy; cancel or wait for work and setup to finish, then retry")
+			if busy {
+				return acp.ErrInvalidParams("cannot change mode while the session is busy; cancel or wait for work and setup to finish, then retry")
 			}
 			s.mode = value
-			s.history[0].Content = systemPrompt(s.cwd, s.dirs, s.instructions, s.mode)
 		}
 	case configModel:
-		if !s.catalog.has(value) {
-			return configSnapshot{}, acp.ErrInvalidParams("unknown model %q", value)
+		if !c.has(value) {
+			return acp.ErrInvalidParams("unknown model %q", value)
 		}
 		if s.model != value {
 			s.fast = false
 		}
 		s.model = value
 	case configEffort:
-		if !s.catalog.reasons(s.model) {
-			return configSnapshot{}, acp.ErrInvalidParams("model %s does not take a reasoning effort", s.model)
+		if !c.reasons(s.model) {
+			return acp.ErrInvalidParams("model %s does not take a reasoning effort", s.model)
 		}
 		if !validEffort(value) {
-			return configSnapshot{}, acp.ErrInvalidParams("unknown reasoning effort %q", value)
+			return acp.ErrInvalidParams("unknown reasoning effort %q", value)
 		}
 		s.effort = value
 	case configSpeed:
-		if s.catalog.speed(s.model) == 0 {
-			return configSnapshot{}, acp.ErrInvalidParams("model %s does not support fast mode", s.model)
+		if c.speed(s.model) == 0 {
+			return acp.ErrInvalidParams("model %s does not support fast mode", s.model)
 		}
 		s.fast = *fast
 	default:
-		return configSnapshot{}, acp.ErrInvalidParams("unknown config option %q", id)
+		return acp.ErrInvalidParams("unknown config option %q", id)
 	}
-	selection := modelSelection{s.model, s.effort}
-	changed := selection != old || s.mode != oldMode || s.fast != oldFast
-	if id != configSpeed && (changed || id != configMode) {
-		s.flushAsync()
-	}
-	return configSnapshot{s.configOptionsLocked(), selection, changed}, nil
+	return nil
 }
 
 // withdraw drops a prompt whose request was cancelled before insertion.

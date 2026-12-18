@@ -11,9 +11,10 @@ var errUnsupportedSystemPrompt = errors.New("systemPrompt is not supported")
 
 // NewSessionRequest is the params of session/new.
 type NewSessionRequest struct {
-	Cwd                   string      `json:"cwd"`
-	AdditionalDirectories []string    `json:"additionalDirectories"`
-	MCPServers            []MCPServer `json:"mcpServers"`
+	Cwd                   string                       `json:"cwd"`
+	AdditionalDirectories []string                     `json:"additionalDirectories"`
+	MCPServers            []MCPServer                  `json:"mcpServers"`
+	ConfigOptions         []InitialSessionConfigOption `json:"configOptions,omitempty,case:strict"`
 
 	// SystemPrompt is captured only to reject non-null values during validation.
 	SystemPrompt *json.RawMessage `json:"systemPrompt,omitempty,case:strict"`
@@ -28,6 +29,7 @@ func (r NewSessionRequest) Validate() error {
 		requireAbsolute("cwd", r.Cwd),
 		requireAbsoluteAll("additionalDirectories", r.AdditionalDirectories),
 		validateMCPServers(r.MCPServers),
+		validateInitialConfigOptions(r.ConfigOptions),
 	)
 }
 
@@ -47,11 +49,12 @@ type AvailableCommand struct {
 
 // ResumeSessionRequest is the params of session/resume.
 type ResumeSessionRequest struct {
-	SessionID             string      `json:"sessionId"`
-	Cwd                   string      `json:"cwd"`
-	AdditionalDirectories []string    `json:"additionalDirectories"`
-	MCPServers            []MCPServer `json:"mcpServers"`
-	ReplayFrom            *ReplayFrom `json:"replayFrom"`
+	SessionID             string                       `json:"sessionId"`
+	Cwd                   string                       `json:"cwd"`
+	AdditionalDirectories []string                     `json:"additionalDirectories"`
+	MCPServers            []MCPServer                  `json:"mcpServers"`
+	ConfigOptions         []InitialSessionConfigOption `json:"configOptions,omitempty,case:strict"`
+	ReplayFrom            *ReplayFrom                  `json:"replayFrom"`
 
 	// SystemPrompt is captured only to reject non-null values during validation.
 	SystemPrompt *json.RawMessage `json:"systemPrompt,omitempty,case:strict"`
@@ -72,6 +75,7 @@ func (r ResumeSessionRequest) Validate() error {
 		requireAbsoluteAll("additionalDirectories", r.AdditionalDirectories),
 		replay,
 		validateMCPServers(r.MCPServers),
+		validateInitialConfigOptions(r.ConfigOptions),
 	)
 }
 
