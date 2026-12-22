@@ -9,11 +9,12 @@ import (
 	"net/http"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func withIdle(c *Client, d time.Duration) *Client {
-	c.idleTimeout = d
+	c.headerTimeout, c.streamIdleTimeout = d, d
 	return c
 }
 
@@ -95,12 +96,94 @@ func TestModelsTimeOutWhileDecoding(t *testing.T) {
 }
 
 func TestIdleTimeoutConfig(t *testing.T) {
-	if c := New(Config{}); c.idleTimeout != DefaultIdleTimeout {
-		t.Fatalf("default: %s", c.idleTimeout)
+	if c := New(Config{}); c.headerTimeout != 2*time.Minute || c.streamIdleTimeout != 5*time.Minute {
+		t.Fatalf("defaults: headers %s, stream %s", c.headerTimeout, c.streamIdleTimeout)
 	}
 	for _, d := range []time.Duration{3 * time.Second, 0} {
-		if c := New(Config{IdleTimeout: &d}); c.idleTimeout != cmp.Or(d, math.MaxInt64) {
-			t.Errorf("%s: got %s", d, c.idleTimeout)
+		if c := New(Config{IdleTimeout: &d}); c.headerTimeout != cmp.Or(d, math.MaxInt64) || c.streamIdleTimeout != c.headerTimeout {
+			t.Errorf("%s: got headers %s, stream %s", d, c.headerTimeout, c.streamIdleTimeout)
 		}
 	}
+}
+
+// delayedStream runs entirely on synctest's clock. Each pipe write makes a
+// separate read available, so the client sees the gaps between SSE events.
+type delayedStream struct {
+	headers, first, gap time.Duration
+}
+
+func (d delayedStream) RoundTrip(req *http.Request) (*http.Response, error) {
+	defer req.Body.Close()
+	wait := func(delay time.Duration) bool {
+		select {
+		case <-time.After(delay):
+			return true
+		case <-req.Context().Done():
+			return false
+		}
+	}
+	if !wait(d.headers) {
+		return nil, req.Context().Err()
+	}
+	first, last := data(`{"choices":[{"delta":{"reasoning":"thinking"}}]}`), data("[DONE]")
+	if req.URL.Path == "/responses" {
+		first = data(`{"type":"response.reasoning_summary_text.delta","delta":"thinking"}`)
+		last = data(`{"type":"response.completed","response":{}}`)
+	}
+	r, w := io.Pipe()
+	context.AfterFunc(req.Context(), func() { r.CloseWithError(req.Context().Err()) })
+	go func() {
+		defer func() { w.CloseWithError(req.Context().Err()) }()
+		if !wait(d.first) {
+			return
+		}
+		if _, err := io.WriteString(w, first); err != nil {
+			return
+		}
+		if wait(d.gap) {
+			io.WriteString(w, last)
+		}
+	}()
+	return &http.Response{StatusCode: http.StatusOK, Body: r}, nil
+}
+
+func TestStreamIdleIntervals(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		api     API
+		timeout *time.Duration
+		stream  delayedStream
+		consume time.Duration
+	}{
+		{"late headers", APIChat, new(2 * time.Minute), delayedStream{headers: 90 * time.Second, first: time.Minute}, 0},
+		{"slow reasoning", APIChat, nil, delayedStream{gap: 3 * time.Minute}, 0},
+		{"slow first event", APIResponses, nil, delayedStream{headers: time.Minute, first: 4*time.Minute + time.Second}, 0},
+		{"slow consumer", APIResponses, new(time.Minute), delayedStream{}, 2 * time.Minute},
+		{"disabled", APIChat, new(time.Duration), delayedStream{headers: 3 * time.Minute, gap: 6 * time.Minute}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c := New(Config{
+					BaseURL: "https://example.test", API: tc.api, IdleTimeout: tc.timeout,
+					HTTPClient: &http.Client{Transport: tc.stream},
+				})
+				comp, err := c.Chat(t.Context(), Request{Model: "m"}, func(Delta) { time.Sleep(tc.consume) })
+				if err != nil || comp.Reasoning != "thinking" {
+					t.Fatalf("got %+v, %v", comp, err)
+				}
+			})
+		})
+	}
+}
+
+func TestDefaultStreamStillTimesOut(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := New(Config{HTTPClient: &http.Client{Transport: delayedStream{headers: time.Minute, gap: 6 * time.Minute}}})
+		start := time.Now()
+		_, deltas, err := collect(t, c)
+		e, ok := errors.AsType[*Error](err)
+		if !ok || e.Kind != KindTimeout || len(deltas) != 1 || time.Since(start) != 6*time.Minute {
+			t.Fatalf("got %v after %v, deltas %v", err, time.Since(start), deltas)
+		}
+	})
 }

@@ -11,7 +11,7 @@
 //	ACPLAUSE_BASH_TIMEOUT   bash tool timeout; default 30m, 0 disables
 //	ACPLAUSE_MCP_TIMEOUT    MCP tool timeout; default 1h, 0 disables
 //	ACPLAUSE_TURN_TIMEOUT   accepted turn timeout; default 0 (unlimited)
-//	ACPLAUSE_IDLE_TIMEOUT   longest provider silence; default 2m, 0 disables
+//	ACPLAUSE_IDLE_TIMEOUT   provider silence; default 2m for headers, 5m for streams, 0 disables
 //	ACPLAUSE_MAX_TURN_TOKENS reported input+output tokens per turn; default 0
 //	ACPLAUSE_MAX_TURN_COST_USD reported USD per turn; default 0
 //	ACPLAUSE_LOG_LEVEL      debug, info, warn or error; default info
@@ -68,7 +68,7 @@ func serve() error {
 		BaseURL:     cfg.BaseURL,
 		APIKey:      cfg.APIKey,
 		Header:      providerHeaders(),
-		IdleTimeout: &cfg.IdleTimeout,
+		IdleTimeout: cfg.IdleTimeout,
 	})
 	dir, err := dataDirectory(cfg.DataDir, os.UserHomeDir)
 	if err != nil {

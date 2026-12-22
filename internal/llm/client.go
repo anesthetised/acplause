@@ -21,11 +21,12 @@ import (
 // DefaultBaseURL is OpenRouter's API root.
 const DefaultBaseURL = "https://openrouter.ai/api/v1"
 
-// DefaultIdleTimeout bounds silence from the provider, before the response
-// headers and between body reads. OpenRouter sends keepalive comments while a
-// request is queued, so a minute or two of nothing is a fault, such as a
-// half-open connection.
-const DefaultIdleTimeout = 2 * time.Minute
+// A reasoning model can go quiet after starting a stream. Allow longer
+// gaps there without delaying retries when the provider never responds.
+const (
+	defaultHeaderTimeout     = 2 * time.Minute
+	defaultStreamIdleTimeout = 5 * time.Minute
+)
 
 // maxRetryAfter caps how long a provider's Retry-After can delay a retry, so
 // a hostile or misconfigured header cannot park a turn.
@@ -52,8 +53,8 @@ type Config struct {
 	HTTPClient *http.Client
 	Retries    int           // retries of transient failures; default 3
 	RetryDelay time.Duration // first backoff, doubled per retry; default 500ms
-	// IdleTimeout is the longest provider silence; nil selects
-	// DefaultIdleTimeout and 0 disables it.
+	// IdleTimeout overrides both the header and stream idle limits.
+	// Nil selects the separate defaults and zero disables both limits.
 	IdleTimeout *time.Duration
 }
 
@@ -67,7 +68,8 @@ type Client struct {
 	retries    int
 	retryDelay time.Duration
 
-	idleTimeout time.Duration
+	headerTimeout     time.Duration
+	streamIdleTimeout time.Duration
 	// after is time.After; tests replace it to observe retry waits.
 	after func(time.Duration) <-chan time.Time
 }
@@ -83,11 +85,13 @@ func New(cfg Config) *Client {
 		retries:    cfg.Retries,
 		retryDelay: cfg.RetryDelay,
 
-		idleTimeout: DefaultIdleTimeout,
-		after:       time.After,
+		headerTimeout:     defaultHeaderTimeout,
+		streamIdleTimeout: defaultStreamIdleTimeout,
+		after:             time.After,
 	}
 	if cfg.IdleTimeout != nil {
-		c.idleTimeout = cmp.Or(*cfg.IdleTimeout, math.MaxInt64) // 0: a timer that never fires
+		c.headerTimeout = cmp.Or(*cfg.IdleTimeout, math.MaxInt64) // 0: a timer that never fires
+		c.streamIdleTimeout = c.headerTimeout
 	}
 	if c.http == nil {
 		c.http = &http.Client{CheckRedirect: noRedirects}
@@ -290,7 +294,7 @@ func noRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastR
 // any bytes, keepalive comments included, count as activity.
 func (c *Client) do(parent context.Context, method, path string, body []byte) (*http.Response, error) {
 	ctx, cancel := context.WithCancelCause(parent)
-	idle := time.AfterFunc(c.idleTimeout, func() { cancel(errIdle) })
+	idle := time.AfterFunc(c.headerTimeout, func() { cancel(errIdle) })
 	handedOff := false
 	defer func() {
 		if !handedOff {
@@ -323,7 +327,7 @@ func (c *Client) do(parent context.Context, method, path string, body []byte) (*
 			return nil, parent.Err()
 		}
 		if errors.Is(context.Cause(ctx), errIdle) {
-			return nil, c.idleError("no response")
+			return nil, idleError("no response headers", c.headerTimeout)
 		}
 		return nil, &Error{Kind: KindUnreachable, Message: err.Error()}
 	}
@@ -338,32 +342,47 @@ func (c *Client) do(parent context.Context, method, path string, body []byte) (*
 		e.retryAfter = parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
 		return nil, e
 	}
+	// Headers are progress. A slow connection must not consume any of the
+	// time allowed for the first body bytes. Only generation requests stream.
+	idle.Stop()
+	timeout := c.headerTimeout
+	if method == http.MethodPost {
+		timeout = c.streamIdleTimeout
+	}
 	handedOff = true
-	resp.Body = &idleBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, timer: idle, client: c}
+	resp.Body = &idleBody{ReadCloser: resp.Body, ctx: ctx, cancel: cancel, timer: idle, timeout: timeout}
 	return resp, nil
 }
 
-func (c *Client) idleError(what string) *Error {
-	return &Error{Kind: KindTimeout, Message: fmt.Sprintf("%s from the provider for %s", what, c.idleTimeout)}
+func idleError(what string, timeout time.Duration) *Error {
+	return &Error{
+		Kind:    KindTimeout,
+		Message: fmt.Sprintf("%s from the provider for %s. For slow providers, increase ACPLAUSE_IDLE_TIMEOUT.", what, timeout),
+	}
 }
 
-// idleBody resets the idle timer on every read that yields bytes and turns the
-// cancellation the timer causes into a KindTimeout error.
+// idleBody times only waits for bytes. Decoding a chunk or delivering a
+// delta to a slow ACP client must not cancel the provider request.
 type idleBody struct {
 	io.ReadCloser
-	ctx    context.Context
-	cancel context.CancelCauseFunc
-	timer  *time.Timer
-	client *Client
+	ctx     context.Context
+	cancel  context.CancelCauseFunc
+	timer   *time.Timer
+	timeout time.Duration
+	waiting bool // a (0, nil) read leaves the same wait in progress
 }
 
 func (b *idleBody) Read(p []byte) (int, error) {
+	if !b.waiting {
+		b.timer.Reset(b.timeout)
+	}
 	n, err := b.ReadCloser.Read(p)
-	if n > 0 {
-		b.timer.Reset(b.client.idleTimeout)
+	b.waiting = n == 0 && err == nil
+	if !b.waiting {
+		b.timer.Stop()
 	}
 	if err != nil && err != io.EOF && errors.Is(context.Cause(b.ctx), errIdle) {
-		err = b.client.idleError("no data")
+		err = idleError("no data", b.timeout)
 	}
 	return n, err
 }

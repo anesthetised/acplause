@@ -25,7 +25,7 @@ type config struct {
 	BashTimeout     time.Duration
 	MCPTimeout      time.Duration
 	TurnTimeout     time.Duration
-	IdleTimeout     time.Duration
+	IdleTimeout     *time.Duration // nil preserves the separate header and stream defaults
 	MaxTurnTokens   uint64
 	MaxTurnCostUSD  float64
 	LogLevel        slog.Level
@@ -43,7 +43,6 @@ func loadConfig(getenv func(string) string) (config, error) {
 		MaxRounds:       agent.DefaultMaxRounds,
 		BashTimeout:     tools.DefaultBashTimeout,
 		MCPTimeout:      agent.DefaultMCPTimeout,
-		IdleTimeout:     llm.DefaultIdleTimeout,
 	}
 
 	var errs []error
@@ -89,7 +88,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		if err != nil || d < 0 {
 			errs = append(errs, errors.New("ACPLAUSE_IDLE_TIMEOUT: want a nonnegative duration such as 2m"))
 		} else {
-			cfg.IdleTimeout = d
+			cfg.IdleTimeout = &d
 		}
 	}
 	if v := getenv("ACPLAUSE_MCP_TIMEOUT"); v != "" {
