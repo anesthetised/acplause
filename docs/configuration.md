@@ -13,7 +13,7 @@
 | `ACPLAUSE_BASH_TIMEOUT` | `30m`                           | shell tool timeout (bash/PowerShell); `0` disables |
 | `ACPLAUSE_MCP_TIMEOUT`  | `1h`                            | MCP call timeout; `0` disables        |
 | `ACPLAUSE_TURN_TIMEOUT` | `0`                             | accepted turn timeout; `0` disables   |
-| `ACPLAUSE_IDLE_TIMEOUT` | `2m`                            | longest provider silence; `0` disables |
+| `ACPLAUSE_IDLE_TIMEOUT` | `2m` headers, `5m` stream       | overrides both waits for provider data, `0` disables both |
 | `ACPLAUSE_MAX_TURN_TOKENS` | `0`                          | reported input+output tokens per turn; `0` disables |
 | `ACPLAUSE_MAX_TURN_COST_USD` | `0`                        | reported USD per turn; `0` disables |
 | `ACPLAUSE_DATA_DIR`    | `~/.acplause`                    | session database directory            |
@@ -113,15 +113,21 @@ and does not produce that timeout notice. Notices are not conversation replay.
 
 ## Provider stalls and rate limits
 
-`ACPLAUSE_IDLE_TIMEOUT` accepts a nonnegative Go duration; it defaults to `2m`
-and `0` disables it. The provider must send something, response headers first
-and then any bytes of the stream, keepalive comments such as
-`: OPENROUTER PROCESSING` included, at least that often. Longer silence is a
-stalled connection: the request is abandoned with a `timeout` error. It is
-retried only if no response headers had arrived; a stream that has started is
-never replayed, so the turn ends once with `idle(error)`. A local backend that
-processes a very long prompt without sending anything hits the same deadline;
-raise the setting for such a backend.
+By default, each request has `2m` to receive HTTP response headers. For Chat
+Completions and Responses, acplause then allows `5m` for the first stream
+bytes and another `5m` each time it waits for more. A model can pause while
+reasoning. Any bytes, including SSE keepalive comments such as
+`: OPENROUTER PROCESSING`, count as activity. Time spent processing a chunk
+or sending updates to the editor does not count toward the next wait.
+
+Set `ACPLAUSE_IDLE_TIMEOUT` to a nonnegative Go duration to override **both**
+limits. For example, `2m` explicitly limits stream pauses to two minutes.
+Use `0` to disable both limits. Cancellation and the optional turn deadline
+still apply.
+
+If the provider stays silent, the timeout error names the wait and its limit.
+acplause retries a timeout while waiting for headers. Once the stream starts,
+acplause never replays it and a timeout ends the turn once with `idle(error)`.
 
 Transient failures (HTTP 408, 429, 5xx and connection errors) are retried up to
 three times with a 500 ms doubling backoff. When the response carries a
