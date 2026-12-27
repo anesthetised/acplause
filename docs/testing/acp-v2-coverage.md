@@ -2,8 +2,8 @@
 
 This matrix tracks [#157](https://github.com/anesthetised/acplause/issues/157)
 against the ACP [schema](../../testdata/schema/v2/schema.json) from
-[2.0.0-beta.8](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.8)
-at commit `0514d64f`. See the [schema pin](../../testdata/schema/v2/VERSION)
+[2.0.0-beta.9](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.9)
+at commit `5ae7a2a5`. See the [schema pin](../../testdata/schema/v2/VERSION)
 and the historical beta.4 audit below.
 The [T3 smoke record](t3-first-class-smoke.md) tracks actual client rendering.
 
@@ -31,7 +31,7 @@ implemented, parked by the maintainer (needs a design decision first);
 | `session/close` | client→agent | Covered | `e2e/sessions_test.go`, `e2e/store_retake_test.go` |
 | `session/delete` | client→agent | Covered | `e2e/delete_test.go` |
 | `session/set_title` | client→agent | Unsupported | `session.title` is not advertised. Generated titles still appear in `session/list` and `session_info_update`. |
-| `session/set_config_option` | client→agent | Covered | `e2e/selection_test.go`, `e2e/mode_test.go`, `e2e/speed_test.go` |
+| `session/set_config_option` | client→agent | [Partial](#mode-changes-during-foreground-work) | `e2e/selection_test.go`, `e2e/mode_test.go`, `e2e/speed_test.go` |
 | `session/update` | agent→client | Covered (see variants) | `e2e/` replay and lifecycle tests |
 | `session/request_permission` | agent→client | Covered | `e2e/permission_test.go`, `e2e/remembered_permission_test.go`; all four option kinds for `bash` (ADR 0029), once-only elsewhere |
 | `elicitation/create` | agent→client | Covered for tool-call scope | `e2e/elicitation_test.go`, `e2e/form_constraints_test.go`; session/request scope Deferred #139 |
@@ -62,7 +62,7 @@ implemented, parked by the maintainer (needs a design decision first);
 | `config_option_update` | Covered for client setters | [Ordered complete snapshots](../../e2e/config_updates_test.go); agent-initiated catalog changes remain in #144 |
 | `session_info_update` | Covered | `e2e/sessions_test.go` |
 | `replay_complete` | Covered | `e2e/replay_test.go`, `internal/agent/resume_setup_test.go` |
-| `usage_update` | Covered for complete updates | [Beta.8](https://github.com/agentclientprotocol/agent-client-protocol/blob/0514d64fa228df0b9def0446829d49046fc2e0f4/docs/protocol/v2/prompt-lifecycle.mdx#session-usage-updates) allows partial updates. acplause sends `used`, `size` and `cost` together (`e2e/lifecycle_test.go`, `e2e/usage_test.go`). |
+| `usage_update` | Covered for complete updates | [Beta.9](https://github.com/agentclientprotocol/agent-client-protocol/blob/5ae7a2a51d74f0856c2d4264db21bd23ef3c93fd/docs/protocol/v2/prompt-lifecycle.mdx#session-usage-updates) allows partial updates. acplause sends `used`, `size` and `cost` together (`e2e/lifecycle_test.go`, `e2e/usage_test.go`). |
 | `notice` | Covered | `e2e/turn_timeout_test.go`, `e2e/store_test.go` |
 | `compaction_update` | Covered | `e2e/compaction_test.go`, `e2e/commands_test.go` |
 | `compaction_summary_chunk` | Deferred #149 | snapshot form only |
@@ -106,6 +106,15 @@ implemented, parked by the maintainer (needs a design decision first);
 | Boolean config options | Covered | `e2e/speed_test.go` |
 | `command` slash command advertisement | Covered | `e2e/commands_test.go` checks `/compact` on new and resume |
 | `text` command input | Deferred #145 | |
+
+## Mode changes during foreground work
+
+[Beta.9](https://github.com/agentclientprotocol/agent-client-protocol/blob/5ae7a2a51d74f0856c2d4264db21bd23ef3c93fd/docs/protocol/v2/session-config-options.mdx#setting-a-config-option)
+allows a change to take effect on future work and forbids rejecting it solely
+because foreground work is active. acplause [rejects Plan/Build switches](../../e2e/mode_test.go)
+during a turn with `-32602` under [ADR 0013](../adr/0013-plan-build-mode.md).
+The error passes schema validation. [#255](https://github.com/anesthetised/acplause/issues/255)
+tracks the behavioral gap.
 
 ## Beta.4 audit
 
