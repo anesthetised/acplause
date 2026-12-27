@@ -3,6 +3,7 @@ package acp
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/anesthetised/acplause/internal/jsonrpc"
 )
@@ -152,6 +153,29 @@ type SessionInfo struct {
 	AdditionalDirectories []string `json:"additionalDirectories,omitempty"`
 	Title                 string   `json:"title,omitempty"`
 	UpdatedAt             string   `json:"updatedAt,omitempty"`
+}
+
+// SetSessionTitleRequest names a stored session, including an inactive one.
+type SetSessionTitleRequest struct {
+	SessionID string `json:"sessionId,case:strict"`
+	Title     string `json:"title,case:strict"`
+}
+
+// Validate normalizes the title before the agent persists and reports it.
+func (r *SetSessionTitleRequest) Validate() error {
+	if err := requireSessionID(r.SessionID); err != nil {
+		return err
+	}
+	r.Title = strings.TrimSpace(r.Title)
+	if r.Title == "" {
+		return errors.New("title must contain non-whitespace text")
+	}
+	return nil
+}
+
+// SetSessionTitleResponse returns the title as stored.
+type SetSessionTitleResponse struct {
+	Title string `json:"title"`
 }
 
 // SetConfigOptionRequest is the params of session/set_config_option.

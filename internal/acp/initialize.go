@@ -79,6 +79,7 @@ type AgentCapabilities struct {
 
 // SessionCapabilities lists optional session features.
 type SessionCapabilities struct {
+	Title                 *Supported          `json:"title,omitempty"`
 	Options               *Supported          `json:"options,omitempty"`
 	MCP                   *MCPCapabilities    `json:"mcp,omitempty"`
 	Delete                *Supported          `json:"delete,omitempty"`

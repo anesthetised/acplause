@@ -18,13 +18,26 @@ quota. See [ADR 0004](adr/0004-sqlite-storage.md).
 
 ## Session metadata and prompt acceptance
 
-A session is titled after the first line of its first prompt. When the
+By default, the first line of the first prompt supplies the title. When the
 title is set, `session_info_update` reports it with the activity timestamp.
 Later activity updates the timestamp when a prompt is accepted, a model
 response or tool outcome completes, or a plan is published. `session/list`
 reports the stored title and timestamp. Resume reports current metadata
 immediately before the current state, after the replay marker when history
 was requested.
+
+When `session.title` is advertised, send `session/set_title` with `sessionId`
+and a plain-text `title`. This works during a turn or directly from the
+session list, even before the first prompt. The agent trims surrounding
+whitespace, rejects blank titles with `-32602` and returns the saved title.
+A manual title survives later prompts and restarts. Renaming leaves the last
+activity time unchanged. A live change sends a title-only patch. If saving
+fails, the request fails and the old title remains in use.
+
+Another window with a valid lease must release the session before you can
+rename it here, even if it is idle. An expired lease can be cleared during
+the change. Renaming never takes over a session.
+[ADR 0045](adr/0045-session-titles.md)
 
 Send one JSON-RPC object per line and match replies by ID. A client can send
 the next prompt or cancellation while a reply is pending. An accepted prompt's

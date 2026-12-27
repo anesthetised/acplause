@@ -25,6 +25,7 @@ const (
 	MethodSessionResume    = "session/resume"
 	MethodSessionClose     = "session/close"
 	MethodSessionDelete    = "session/delete"
+	MethodSessionSetTitle  = "session/set_title"
 	MethodSessionSetConfig = "session/set_config_option"
 	MethodSessionUpdate    = "session/update"
 

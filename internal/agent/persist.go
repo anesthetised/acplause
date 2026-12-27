@@ -26,6 +26,7 @@ type Store interface {
 	Acquire(ctx context.Context, id string) (*store.Loaded, error)
 	Renew(ctx context.Context, ids []string) (lost []string, err error)
 	Release(ctx context.Context, id string) error
+	SetTitle(ctx context.Context, id, title string, allowOwned bool) (owned bool, err error)
 	Delete(ctx context.Context, id string) error
 	List(ctx context.Context, cwd string, offset, limit int) ([]store.Session, bool, error)
 	Selection(ctx context.Context) (model, effort string, err error)

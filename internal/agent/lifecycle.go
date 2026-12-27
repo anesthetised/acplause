@@ -20,7 +20,7 @@ type sessionOperation struct {
 	owed     *outputObligation // resume or setter still owes output
 	replay   *historyReplay    // released by the operation worker
 	staged   bool              // this admission belongs to a chain waiting on a cold write
-	config   bool
+	setter   bool
 	prompt   bool
 	terminal bool
 	closing  bool  // close owns its reply until all terminal cleanup has finished
@@ -82,12 +82,12 @@ func (a *Agent) startOperation(id string, op *sessionOperation, work func(contex
 			select {
 			case <-op.previous.done:
 			case <-op.ctx.Done():
-				if !op.closing && !op.config {
+				if !op.closing && !op.setter {
 					op.err = acp.ErrRequestCancelled()
 					op.reject()
 				}
 				<-op.previous.done
-				if !op.terminal && !op.config {
+				if !op.terminal && !op.setter {
 					return
 				}
 			}
@@ -112,7 +112,7 @@ func (a *Agent) startOperation(id string, op *sessionOperation, work func(contex
 // reject ends an incomplete replay with its error before releasing live events,
 // including when a cancelled operation must still wait for its predecessor.
 func (op *sessionOperation) reject() {
-	if op.config && op.owed.streams.wire != nil {
+	if op.setter && op.owed.streams.wire != nil {
 		reply := op.reply.(*jsonrpc.Reply)
 		line, err := reply.ErrorLine(op.err)()
 		if err == nil {

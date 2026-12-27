@@ -406,6 +406,40 @@ func (s *Store) Release(ctx context.Context, id string) error {
 	return err
 }
 
+// SetTitle changes only the title, preserving conversation activity and
+// ownership. The caller must fence local saves before allowing an owned row
+// to change. A new session can be listed before its owner publishes it.
+// The result reports whether the caller should update its live copy.
+func (s *Store) SetTitle(ctx context.Context, id, title string, allowOwned bool) (owned bool, err error) {
+	err = s.tx(ctx, func(tx *sql.Tx) error {
+		var owner string
+		var leaseUntil int64
+		err := tx.QueryRowContext(ctx, `SELECT owner, lease_until FROM sessions WHERE id = ?`, id).
+			Scan(&owner, &leaseUntil)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		owned = owner == s.owner
+		switch {
+		case owned && !allowOwned:
+			return errors.New("local session is not ready for a title change")
+		case owned || owner == "":
+			_, err = tx.ExecContext(ctx, `UPDATE sessions SET title = ? WHERE id = ?`, title, id)
+		case leaseUntil > s.now().UnixNano():
+			return ErrBusy
+		default:
+			// Invalidate the expired writer in the same transaction. Its
+			// next Save or Renew must fail even if nobody resumes the row.
+			_, err = tx.ExecContext(ctx, `UPDATE sessions SET title = ?, owner = '', lease_until = 0 WHERE id = ?`, title, id)
+		}
+		return err
+	})
+	return owned, err
+}
+
 // Delete removes a session and its entries. Deleting an unknown session
 // succeeds; one another live process is working on is ErrBusy.
 func (s *Store) Delete(ctx context.Context, id string) error {

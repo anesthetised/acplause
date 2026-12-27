@@ -37,8 +37,8 @@ acplause follows the pinned ACP v2 specification for its wire protocol.
 - **Asks first.** Permission before changing files or running commands, and
   per-session Plan/Build modes with enforced tool restrictions.
 - **Sessions that last.** Prompt queue, cancellation of model requests and
-  owned shell processes, session list/resume/close/delete. Sessions survive
-  restarts and can move between editor windows.
+  owned shell processes, session listing, renaming, resume, close and delete. Sessions
+  survive restarts and can move between editor windows.
 - **Your model, your effort.** Model and reasoning effort selection from
   OpenRouter's model list, and a discoverable `/compact` command to summarize
   older model context on demand.

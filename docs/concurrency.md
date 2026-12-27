@@ -37,7 +37,7 @@ Where each edge comes from:
 | `ownershipMu` → `Agent.mu` | `agent.go`: `Agent.renew`, `Agent.dropLocked`, `Agent.acquire`, `Agent.publishRestored` |
 | `ownershipMu` → `flushMu` | `Agent.dropLocked` drains a save; `Agent.acquire` holds the live session's `flushMu` across `Store.Acquire`; `Agent.publishRestored` calls `Session.flush` |
 | `flushMu` → `Agent.mu` | `Agent.acquire` removes a session that lost ownership while holding its `flushMu` |
-| `flushMu` → `Session.mu` | `Session.flush`, `Session.insert`, `Session.savePlanRemoval` and `Agent.acquire` fence session state and ownership against store writes |
+| `flushMu` → `Session.mu` | `Session.flush`, `Session.insert`, `Session.savePlanRemoval`, `Agent.saveTitle` and `Agent.acquire` fence session state and ownership against store writes |
 | `Session.mu` → `Manager.mu` → `server.mu` | `turn.go`: `Session.request` → `Manager.Snapshot` |
 | `ownershipMu` → `Session.mu` | `Agent.publishWarm` fences warm publication after the final durable ownership check |
 | `Session.mu` → `Manager.mu` → `peer.mu` | `Session.syncResume` → `Change.Commit` → `peer.fail` (`mcp/catalog.go`) |
@@ -86,7 +86,7 @@ Not lock-guarded, by ownership instead:
 | Must not hold | Across | How the code avoids it |
 | --- | --- | --- |
 | any agent lock | `Conn.CallPermission`, `Conn.CallCancellable` | `Session.requestPermission` and `Session.askUser` set state, release `Session.mu`, then call |
-| `Session.mu` | store I/O | `Session.savePending` and `Session.claimTurn` unlock around `Store.Save` while `flushMu` keeps saves ordered |
+| `Session.mu` | store I/O | `Session.savePending`, `Session.claimTurn` and `Agent.saveTitle` use `flushMu` to order writes and leave `Session.mu` free during I/O |
 | `Session.mu` | MCP `Prepare`, `Change.Discard`, `Manager.Close`, `Manager.Recover` | `Session.syncResume` prepares before locking and defers `Discard`. `Change.Commit` publishes and revokes bindings under the lock, with transport cleanup on a goroutine |
 | `Session.mu` | `tools.New`, `Toolbox.Close`, `AGENTS.md` reads, model requests | `Session.syncResume`, `Session.releaseToolbox`, `Session.refreshInstructions` and `Session.converse` do this work unlocked |
 | `Agent.mu` | waiting for `Session.mu`, which a live update holds across `Conn.Notify` | `Agent.setConfigOption` reads pending setup under `Agent.mu` and the operation worker admits the change under `Session.mu` (see [Session operations](#session-operations)) |
@@ -186,7 +186,7 @@ when it is answered, on `$/cancel_request`, or when `Serve` returns.
 | Method | Settled by |
 | --- | --- |
 | `initialize` | the handler on the read loop |
-| `session/set_config_option` | the session operation worker for admitted setters |
+| `session/set_config_option`, `session/set_title` | the session operation worker for admitted setters |
 | `session/new` | the goroutine in `Agent.newSession` |
 | `session/options` | the goroutine in `Agent.sessionOptions` |
 | `session/list` | the job in `Agent.listSessions` |
@@ -299,6 +299,13 @@ pending resume publishes afterwards.
   settings are used only for a locally owned, active session. Setup with
   explicit model or effort entries reserves a preference write at receipt.
   Only an accepted choice from successful setup supplies a value.
+- **Set title.** A setter reserves the same operation order and output
+  obligation as a config change. The worker looks up the session after
+  preceding operations. For a live session, `flushMu` fences insertion and
+  ordinary saves through publication of the committed title under `Session.mu`.
+  Only the title changes. The worker queues the optional patch and response
+  together after releasing the session locks. Stored sessions need no
+  activation or lease acquisition. [ADR 0045](adr/0045-session-titles.md)
 - **Set config option.** The reader reserves ordering and an output obligation.
   The worker waits for preceding operations, then mutates and captures the
   complete snapshot under `Session.mu`. A mode change updates the selection
