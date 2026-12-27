@@ -15,8 +15,8 @@ func (a *Agent) drop(id string) {
 	a.dropLocked(id, pending)
 }
 
-// SetConfigOption changes a setting without the protocol handler's setup fence.
+// SetConfigOption changes a setting without publishing a protocol update.
 func (s *Session) SetConfigOption(id, valueType string, raw json.RawMessage) error {
-	_, err := s.setConfigOption(context.Background(), id, valueType, raw, false)
+	_, err := s.setConfigOption(context.Background(), id, valueType, raw)
 	return err
 }

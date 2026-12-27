@@ -31,7 +31,7 @@ implemented, parked by the maintainer (needs a design decision first);
 | `session/close` | client→agent | Covered | `e2e/sessions_test.go`, `e2e/store_retake_test.go` |
 | `session/delete` | client→agent | Covered | `e2e/delete_test.go` |
 | `session/set_title` | client→agent | Unsupported | `session.title` is not advertised. Generated titles still appear in `session/list` and `session_info_update`. |
-| `session/set_config_option` | client→agent | [Partial](#mode-changes-during-foreground-work) | `e2e/selection_test.go`, `e2e/mode_test.go`, `e2e/speed_test.go` |
+| `session/set_config_option` | client→agent | [Covered](#mode-changes-during-foreground-work) | `e2e/selection_test.go`, `e2e/mode_test.go`, `e2e/speed_test.go` |
 | `session/update` | agent→client | Covered (see variants) | `e2e/` replay and lifecycle tests |
 | `session/request_permission` | agent→client | Covered | `e2e/permission_test.go`, `e2e/remembered_permission_test.go`; all four option kinds for `bash` (ADR 0029), once-only elsewhere |
 | `elicitation/create` | agent→client | Covered for tool-call scope | `e2e/elicitation_test.go`, `e2e/form_constraints_test.go`; session/request scope Deferred #139 |
@@ -110,11 +110,13 @@ implemented, parked by the maintainer (needs a design decision first);
 ## Mode changes during foreground work
 
 [Beta.9](https://github.com/agentclientprotocol/agent-client-protocol/blob/5ae7a2a51d74f0856c2d4264db21bd23ef3c93fd/docs/protocol/v2/session-config-options.mdx#setting-a-config-option)
-allows a change to take effect on future work and forbids rejecting it solely
-because foreground work is active. acplause [rejects Plan/Build switches](../../e2e/mode_test.go)
-during a turn with `-32602` under [ADR 0013](../adr/0013-plan-build-mode.md).
-The error passes schema validation. [#255](https://github.com/anesthetised/acplause/issues/255)
-tracks the behavioral gap.
+allows a change to take effect on future work. A mode change updates the
+selection immediately. The current turn keeps its original tool policy
+and queued prompts use the selection at insertion.
+[Stdio tests](../../e2e/mode_test.go) cover pending permissions, questions,
+live resume and MCP tools. [Agent tests](../../internal/agent/mode_test.go)
+cover instruction refresh, cancellation and ordering with setup.
+[ADR 0044](../adr/0044-turn-execution-mode.md)
 
 ## Beta.4 audit
 

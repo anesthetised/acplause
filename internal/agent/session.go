@@ -67,6 +67,7 @@ type Session struct {
 	toolbox       *tools.Toolbox
 	activeToolbox *tools.Toolbox // retained by the single worker during a tool or instruction read
 	sessionConfig
+	turnMode    string // fixed at insertion until idle, independent of the selected mode (ADR 0044)
 	title       string
 	updatedAt   time.Time
 	cost        float64         // cumulative USD
@@ -549,14 +550,14 @@ type configSnapshot struct {
 
 // setConfigOption captures the full advertised snapshot at the mutation.
 // The caller owns the operation reservation and publishes outside mu.
-func (s *Session) setConfigOption(ctx context.Context, id, valueType string, raw json.RawMessage, setupPending bool) (configSnapshot, error) {
+func (s *Session) setConfigOption(ctx context.Context, id, valueType string, raw json.RawMessage) (configSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ctx.Err() != nil || s.closed || s.lost || s.activation.Load() != activationActive {
 		return configSnapshot{}, acp.ErrRequestCancelled()
 	}
 	old := s.sessionConfig
-	if err := s.sessionConfig.set(s.catalog, id, valueType, raw, setupPending || s.busyLocked()); err != nil {
+	if err := s.sessionConfig.set(s.catalog, id, valueType, raw); err != nil {
 		return configSnapshot{}, err
 	}
 	if s.mode != old.mode {
@@ -569,14 +570,9 @@ func (s *Session) setConfigOption(ctx context.Context, id, valueType string, raw
 	return configSnapshot{s.sessionConfig.options(s.catalog), s.modelSelection, changed}, nil
 }
 
-// The worker outlives the turn while it saves. Only a claimed turn is busy.
-func (s *Session) busyLocked() bool {
-	return s.claimed || len(s.queue) > 0 || s.state.State != acp.StateIdle
-}
-
 // set is shared by individual setters and ordered setup entries. It changes
 // the receiver only if the entry is available in the current configuration.
-func (s *sessionConfig) set(c *catalog, id, valueType string, raw json.RawMessage, busy bool) error {
+func (s *sessionConfig) set(c *catalog, id, valueType string, raw json.RawMessage) error {
 	var value string
 	var fast *bool
 	if id == configSpeed {
@@ -591,12 +587,7 @@ func (s *sessionConfig) set(c *catalog, id, valueType string, raw json.RawMessag
 		if value != modeBuild && value != modePlan {
 			return acp.ErrInvalidParams("unknown execution mode %q", value)
 		}
-		if s.mode != value {
-			if busy {
-				return acp.ErrInvalidParams("cannot change mode while the session is busy; cancel or wait for work and setup to finish, then retry")
-			}
-			s.mode = value
-		}
+		s.mode = value
 	case configModel:
 		if !c.has(value) {
 			return acp.ErrInvalidParams("unknown model %q", value)
@@ -708,6 +699,7 @@ func (s *Session) runTurn(ctx context.Context, sub *submission) {
 	}
 	s.state = acp.StateUpdate{State: acp.StateIdle, StopReason: stop, Error: err}
 	s.claimed = false
+	s.turnMode = ""
 	if err := s.live(context.Background(), s.state, s.terminalOutput); err != nil {
 		s.deps.log.Warn("dropping final state", "session", s.id, "err", err)
 	}
@@ -771,6 +763,7 @@ func (s *Session) insert(ctx context.Context, sub *submission) bool {
 		sub.reply.Reject(err)
 		return false
 	}
+	s.turnMode = s.mode
 	s.history = append(s.history, user)
 	if sub.key != "" {
 		s.keys[sub.key] = msg.MessageID

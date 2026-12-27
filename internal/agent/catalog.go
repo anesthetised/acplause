@@ -201,7 +201,8 @@ func (c *catalog) options(model, effort, mode string) []acp.ConfigOption {
 	}
 	return append(options, acp.ConfigOption{
 		ConfigID: configMode, Name: "Mode", Category: "mode", Type: acp.ConfigTypeSelect, CurrentValue: mode,
-		Options: []acp.ConfigOptionValue{{Value: modeBuild, Name: "Build"}, {Value: modePlan, Name: "Plan"}},
+		Description: "Applies to the next turn, including queued prompts. The current turn keeps its mode.",
+		Options:     []acp.ConfigOptionValue{{Value: modeBuild, Name: "Build"}, {Value: modePlan, Name: "Plan"}},
 	})
 }
 

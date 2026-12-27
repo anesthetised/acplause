@@ -1,7 +1,6 @@
 package e2e
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,19 +8,25 @@ import (
 	"testing"
 )
 
-// setMode changes the mode, which an idle session accepts at once, even
-// while the finished turn is still being saved.
 func setMode(t *testing.T, a *agent, sid, mode string) []configOption {
 	t.Helper()
-	response := a.response(a.request("session/set_config_option", modeRequest(sid, mode)))
-	if response.Error != nil {
-		t.Fatalf("set mode: %+v", response.Error)
-	}
-	var result struct{ ConfigOptions []configOption }
-	if err := json.Unmarshal(response.Result, &result); err != nil {
-		t.Fatal(err)
+	var result newSessionResult
+	a.ok("session/set_config_option", modeRequest(sid, mode), &result)
+	if got := configByID(t, result.ConfigOptions, "mode").CurrentValue; got != mode {
+		t.Fatalf("selected mode = %v, want %s", got, mode)
 	}
 	return result.ConfigOptions
+}
+
+func checkRoundMode(t *testing.T, req chatRequest, mode string) {
+	t.Helper()
+	plan := strings.Contains(req.Messages[0]["content"].(string), "Plan mode")
+	write := slices.ContainsFunc(req.Tools, func(tool map[string]any) bool {
+		return tool["function"].(map[string]any)["name"] == "write_file"
+	})
+	if plan != (mode == "plan") || write != (mode == "build") {
+		t.Fatalf("want %s, got Plan instructions=%t, write_file=%t", mode, plan, write)
+	}
 }
 
 func modeRequest(sid, value string) map[string]any {
@@ -152,24 +157,34 @@ func TestModePlanBuildPolicyAndRestart(t *testing.T) {
 	}
 }
 
-func TestModeRefusesPendingPermissionAndQueuedPrompt(t *testing.T) {
+func TestModeSwitchDuringPermissionAppliesToQueuedPrompt(t *testing.T) {
 	t.Parallel()
 	llm := newMockLLM(t)
-	llm.enqueue(callTool("write_file", `{"path":"approved","content":"done"}`), reply("done"), reply("queued"))
+	llm.enqueue(callTool("write_file", `{"path":"approved","content":"done"}`), reply("done"),
+		callTool("write_file", `{"path":"forbidden","content":"bad"}`), reply("queued"))
 	a, sid, cwd := started(t, llm, askingUser)
 	a.accepted(a.prompt(sid, "write"))
 	permission := a.permissionRequest()
-	err := a.fails("session/set_config_option", modeRequest(sid, "plan"), -32602)
-	if !strings.Contains(err.Message, "retry") {
-		t.Fatalf("busy guidance: %+v", err)
-	}
-	a.ok("session/set_config_option", modeRequest(sid, "build"), nil)
 	queued := a.prompt(sid, "queued")
-	a.fails("session/set_config_option", modeRequest(sid, "plan"), -32602)
+	setMode(t, a, sid, "plan")
+	setMode(t, a, sid, "plan") // same selection, even though Build is still running
+	var preview newSessionResult
+	a.ok("session/options", map[string]string{"sessionId": sid, "cwd": cwd}, &preview)
+	if configByID(t, preview.ConfigOptions, "mode").CurrentValue != "plan" {
+		t.Fatal("discovery did not reflect the new mode while permission was pending")
+	}
 	a.answer(permission, selected(optionOfKind(t, permission, "allow_once")))
 	first := a.untilIdle(sid)
 	a.accepted(queued)
 	second := a.untilIdle(sid)
+	if len(filter(first, "config_option_update")) != 1 || len(filter(second, "config_option_update")) != 0 {
+		t.Fatalf("unexpected config updates: %v, %v", kinds(first), kinds(second))
+	}
+	checkRoundMode(t, llm.request(1), "build")
+	checkRoundMode(t, llm.request(2), "plan")
+	if calls := filter(second, "tool_call_update"); len(calls) != 1 || calls[0].Status != "failed" || !strings.Contains(calls[0].text(), "Plan mode") {
+		t.Fatalf("queued write escaped Plan: %+v", calls)
+	}
 	for _, updates := range [][]update{first, second} {
 		idle := 0
 		for _, u := range filter(updates, "state_update") {
@@ -187,17 +202,47 @@ func TestModeRefusesPendingPermissionAndQueuedPrompt(t *testing.T) {
 	if content, err := os.ReadFile(filepath.Join(cwd, "approved")); err != nil || string(content) != "done" {
 		t.Fatalf("pending approval changed behavior: %q %v", content, err)
 	}
-	setMode(t, a, sid, "plan")
+	a.ok("session/close", map[string]string{"sessionId": sid}, nil)
+	var restored newSessionResult
+	a.ok("session/resume", map[string]string{"sessionId": sid, "cwd": cwd}, &restored)
+	if configByID(t, restored.ConfigOptions, "mode").CurrentValue != "plan" {
+		t.Fatal("selected mode lost on cold resume")
+	}
 }
 
 func TestModePlanQuestionsNeverAuthorizeExecution(t *testing.T) {
-	t.Parallel()
+	for _, method := range []string{"session/set_config_option", "session/resume"} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+			testModeSwitchDuringQuestion(t, method)
+		})
+	}
+}
+
+func testModeSwitchDuringQuestion(t *testing.T, method string) {
 	llm := newMockLLM(t)
-	llm.enqueue(callTool("ask_user", formArgs), callTool(testShellName(), testShellArgs(`touch forbidden`, `[IO.File]::WriteAllText('forbidden', '')`)), reply("Proposed."))
+	llm.enqueue(callTool("ask_user", formArgs),
+		callTool(testShellName(), testShellArgs(`touch forbidden`, `[IO.File]::WriteAllText('forbidden', '')`)),
+		reply("Proposed."), reply("Build ready."))
 	a, sid, cwd := startedForms(t, llm, askingUser)
 	setMode(t, a, sid, "plan")
 	a.accepted(a.prompt(sid, "ask before planning"))
-	a.answer(a.elicitationRequest(), formAnswer("accept"))
+	question := a.elicitationRequest()
+	if method == "session/resume" {
+		// New MCP bindings must stay hidden for the rest of the Plan turn.
+		var resumed newSessionResult
+		a.ok(method, map[string]any{
+			"sessionId": sid, "cwd": cwd,
+			"mcpServers":    []any{mcpConfig("external", filepath.Join(cwd, "calls"), "mode")},
+			"configOptions": []map[string]string{{"configId": "mode", "type": "id", "value": "build"}},
+		}, &resumed)
+		if configByID(t, resumed.ConfigOptions, "mode").CurrentValue != "build" {
+			t.Fatal("live resume ignored Build")
+		}
+	} else {
+		setMode(t, a, sid, "build")
+	}
+	a.answer(question, formAnswer("accept"))
 	updates := a.untilIdle(sid)
 	calls := filter(updates, "tool_call_update")
 	if len(calls) != 3 || calls[1].Status != "completed" || calls[2].Name != testShellName() || calls[2].Status != "failed" {
@@ -208,6 +253,18 @@ func TestModePlanQuestionsNeverAuthorizeExecution(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(cwd, "forbidden")); !os.IsNotExist(err) {
 		t.Fatalf("form authorized execution: %v", err)
+	}
+	checkRoundMode(t, llm.request(1), "plan")
+	a.accepted(a.prompt(sid, "continue"))
+	a.untilIdle(sid)
+	checkRoundMode(t, llm.request(3), "build")
+	if method == "session/resume" {
+		for _, tool := range llm.request(1).Tools {
+			if strings.HasPrefix(tool["function"].(map[string]any)["name"].(string), "mcp_") {
+				t.Fatal("live resume exposed an MCP tool during Plan")
+			}
+		}
+		mcpName(t, llm.request(3), "external", "read_file")
 	}
 	a.expectQuiet(func(m *message) bool { return m.Method == "session/request_permission" })
 }

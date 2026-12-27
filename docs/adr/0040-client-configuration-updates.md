@@ -4,6 +4,7 @@
 - Date: 2026-11-27
 - Issues: [#144](https://github.com/anesthetised/acplause/issues/144), [#227](https://github.com/anesthetised/acplause/issues/227)
 - Supersedes: [ADR 0001](0001-scope.md) decision 8 and the notification policy in [ADR 0013](0013-plan-build-mode.md) decision 1
+- The mode guards in decision 4 are superseded by [ADR 0044](0044-turn-execution-mode.md).
 - Protocol: [ACP v2 beta.4 configuration updates][updates] and [replay completion][replay]
 
 ## Context

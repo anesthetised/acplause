@@ -177,7 +177,7 @@ func TestPromptAfterFailedResumeAndSuccessfulSetter(t *testing.T) {
 	c.untilIdle(id)
 }
 
-func TestActiveModeSetterSeesPendingWarmResume(t *testing.T) {
+func TestActiveModeSetterFollowsPendingWarmResume(t *testing.T) {
 	entered, release, listed := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
@@ -241,7 +241,9 @@ func TestActiveModeSetterSeesPendingWarmResume(t *testing.T) {
 	if r := c.await(warm); r.Error != nil {
 		t.Fatal(r.Error)
 	}
-	if r := c.await(mode); r.Error == nil || r.Error.Code != -32602 {
-		t.Fatalf("changed mode during pending warm resume: %+v", r)
+	var result acp.SetConfigOptionResponse
+	if r := c.await(mode); r.Error != nil || json.Unmarshal(r.Result, &result) != nil ||
+		len(result.ConfigOptions) != 3 || result.ConfigOptions[0].CurrentValue != "r" || result.ConfigOptions[2].CurrentValue != modePlan {
+		t.Fatalf("mode change after warm resume: %s, %v", r.Result, r.Error)
 	}
 }
