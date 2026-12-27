@@ -7,9 +7,8 @@ It follows the [pinned schema](../../testdata/schema/v2/schema.json) and
 It covers what acplause reads, forwards, saves or produces. Client rendering
 and optional features with no producer have separate entries in the matrix.
 
-**The main conformance gap is cancellation of a pending form when stdout is
-backed up.** The current queue can drop a required cancellation. Prompt
-metadata recovery and the limits of forwarding also need review below.
+The [remaining follow-ups](#follow-ups) cover recovery of optional prompt
+fields and the limits of metadata forwarding.
 
 ## How to read the schema
 
@@ -140,27 +139,23 @@ not accept arbitrary `session/update` streams from clients.
   queued prompts. Final tool results precede idle with `cancelled`. See
   `e2e/lifecycle_test.go`, `internal/agent/prompt_retries_test.go` and
   `e2e/prompt_response_order_test.go`.
-- [ADR 0034](../adr/0034-permission-request-cancellation.md) reserves capacity
-  for each admitted permission's cancellation. Late answers cannot resume
-  work. Close waits for cleanup even when the close request is cancelled.
-  Forms use ordinary capacity. See `internal/jsonrpc/permission_test.go`,
+- [Permissions](../adr/0034-permission-request-cancellation.md) and
+  [forms](../adr/0046-form-request-cancellation.md) reserve cancellation
+  capacity independently. When work stops waiting for a [pending form][form-cancel]
+  due to cancellation, the agent queues its original request ID even with
+  ordinary output full. Late answers cannot resume work. Close waits for
+  cancellation and cleanup before replying. See `internal/jsonrpc/permission_test.go`,
+  `internal/jsonrpc/cancellable_test.go`, `internal/agent/elicitation_test.go`,
   `e2e/permission_test.go` and `e2e/elicitation_test.go`.
 
 ## Follow-ups
 
-1. **[Guarantee cancellation for admitted forms](https://github.com/anesthetised/acplause/issues/264).** [Beta.9][form-cancel]
-   requires individual cancellation when the originating work is cancelled
-   and cancellation of all pending session elicitations before a close reply.
-   `TestCallCancellableBackpressure` in `internal/jsonrpc/cancellable_test.go`
-   demonstrates that `internal/jsonrpc/conn.go` can drop the notification on
-   a full ordinary queue. Reconcile ADR 0034 with this requirement and test
-   cancellation, close ordering, late answers and shutdown under saturation.
-2. **[Resolve optional prompt recovery](https://github.com/anesthetised/acplause/issues/265).** Compare strict rejection with the
+1. **[Resolve optional prompt recovery](https://github.com/anesthetised/acplause/issues/265).** Compare strict rejection with the
    schema's fallback and item-skipping annotations. Any change must keep
    accepted content faithful across echo and restart while ensuring valid
    outgoing frames. Test mixed valid and invalid icons, sizes and audiences,
    separately from required fields and unsupported blocks.
-3. **[Define metadata retention at projection boundaries](https://github.com/anesthetised/acplause/issues/266).** Review which MCP
+2. **[Define metadata retention at projection boundaries](https://github.com/anesthetised/acplause/issues/266).** Review which MCP
    metadata can safely follow transformed content under [extensibility][meta].
    Cover nested metadata, annotations and redaction in projection and restart
    tests. Before adding new transcript producers, specify how older readers

@@ -95,18 +95,109 @@ func TestCallCancellableBackpressure(t *testing.T) {
 		cancel()
 		expectCallError(t, sent, context.Canceled)
 		expectCallError(t, unsent, context.Canceled)
-		if len(c.calls) != 0 {
-			t.Fatal("cancelled waiters retained")
+		if len(c.calls) != 0 || len(c.formCancels.slots) != 1 {
+			t.Fatal("only the queued cancellation should retain a reservation")
 		}
 		release()
 		_ = c.Close()
-		if bytes.Contains(out.Bytes(), []byte("cancel_request")) || bytes.Contains(out.Bytes(), []byte("unsent")) {
-			t.Fatalf("unexpected request/cancellation: %s", out.Bytes())
+		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+		if len(lines) != cap(c.ordinary.lines)+2 {
+			t.Fatalf("wrote %d messages, want request, %d fillers and cancellation", len(lines), cap(c.ordinary.lines))
 		}
-		if got := bytes.Count(out.Bytes(), []byte("\n")); got != cap(c.ordinary.lines)+1 {
-			t.Fatalf("wrote %d messages", got)
+		assertJSON(t, lines[0], `{"jsonrpc":"2.0","id":1,"method":"sent"}`)
+		for _, line := range lines[1 : len(lines)-1] {
+			assertJSON(t, line, `{"jsonrpc":"2.0","method":"filler"}`)
+		}
+		assertJSON(t, lines[len(lines)-1], `{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":1}}`)
+	})
+}
+
+func TestIndependentCancellationReservations(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, out, release := heldConn(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		const limit = 256
+		errs := make(chan error, 2*limit+1)
+		for range limit {
+			go func() { errs <- c.CallCancellable(ctx, "form", nil, &struct{}{}) }()
+		}
+		synctest.Wait()
+		// Let all forms reach the peer, keeping their reservations live.
+		for range limit {
+			out.release <- struct{}{}
+		}
+		go func() { errs <- c.CallCancellable(ctx, "unsent", nil, &struct{}{}) }()
+		synctest.Wait()
+		if len(c.calls) != limit || len(c.formCancels.slots) != limit {
+			t.Fatal("the 257th form must wait before ordinary admission")
+		}
+		for range limit {
+			go func() { errs <- c.CallPermission(ctx, "permission", nil, &struct{}{}) }()
+		}
+		synctest.Wait() // writer holds one permission
+		if len(c.calls) != 2*limit || len(c.permissionCancels.slots) != limit {
+			t.Fatal("pending forms reduced permission capacity")
+		}
+		if err := c.Notify("last_ordinary_slot", nil); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		synctest.Wait()
+		if len(errs) != 2*limit+1 || len(c.calls) != 0 || len(c.formCancels.lines) != limit ||
+			len(c.permissionCancels.lines) != limit || len(c.ordinary.lines) != limit {
+			t.Fatal("cancellation did not finish with all three queues full")
+		}
+		for range 2*limit + 1 {
+			if err := <-errs; !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+		}
+		release()
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if len(c.ordinary.slots)+len(c.formCancels.slots)+len(c.permissionCancels.slots) != 0 {
+			t.Fatal("writer retained slots after draining")
 		}
 	})
+}
+
+// The reader has handled session/cancel and is delivering the very next line
+// before the worker acquires the connection lock.
+func TestPeerCallCancelledBeforeResponseDelivery(t *testing.T) {
+	for _, method := range []string{"form", "permission"} {
+		t.Run(method, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, out, release := heldConn(t)
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				call := c.CallCancellable
+				if method == "permission" {
+					call = c.CallPermission
+				}
+				done := make(chan error, 1)
+				go func() { done <- call(ctx, method, nil, &struct{}{}) }()
+				synctest.Wait()
+				answer := &inbound{ID: []byte("1"), Result: []byte("{}")}
+				c.mu.Lock()
+				cancel()
+				c.completeLocked("1", c.calls["1"], answer)
+				c.mu.Unlock()
+				c.deliver(answer) // a duplicate response cannot consume the slot again
+				expectCallError(t, done, context.Canceled)
+				release()
+				if err := c.Close(); err != nil {
+					t.Fatal(err)
+				}
+				lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+				if len(lines) != 2 || len(c.permissionCancels.slots)+len(c.formCancels.slots) != 0 {
+					t.Fatalf("wire lines %q, remaining reservations %d/%d", lines, len(c.permissionCancels.slots), len(c.formCancels.slots))
+				}
+				assertJSON(t, lines[1], `{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":1}}`)
+			})
+		})
+	}
 }
 
 func TestCallCancellableResponseWins(t *testing.T) {
@@ -134,6 +225,9 @@ func TestCallCancellableResponseWins(t *testing.T) {
 					msg.Error = []byte(tt.rpcError)
 				}
 				c.deliver(msg)
+				if len(c.formCancels.slots) != 0 {
+					t.Fatal("response retained a form reservation")
+				}
 				cancel() // response completion precedes cancellation, even if both are ready
 				synctest.Wait()
 				err := <-errs
@@ -170,8 +264,8 @@ func TestCallCancellableCloseUnderBackpressure(t *testing.T) {
 		expectCallError(t, errs, ErrClosed)
 		expectCallError(t, errs, ErrClosed)
 		c.deliver(&inbound{ID: []byte(`1`), Result: []byte(`{}`)})
-		if len(c.calls) != 0 {
-			t.Fatal("closed waiters retained")
+		if len(c.calls) != 0 || len(c.formCancels.slots) != 0 {
+			t.Fatal("shutdown retained form waiters or reservations")
 		}
 		release()
 		<-closed
@@ -203,7 +297,7 @@ func TestCallCancellableNotEnqueued(t *testing.T) {
 			}
 			release()
 			_ = c.Close()
-			if len(c.calls) != 0 || out.Len() != 0 {
+			if len(c.calls) != 0 || len(c.formCancels.slots) != 0 || out.Len() != 0 {
 				t.Fatalf("unsent request retained or written: %s", out.Bytes())
 			}
 		})

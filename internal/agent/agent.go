@@ -41,7 +41,7 @@ type Client interface {
 	// CallPermission reserves wire cancellation for a pending permission.
 	// Both calls block and belong on session workers.
 	CallPermission(ctx context.Context, method string, params, result any) error
-	// CallCancellable sends best-effort wire cancellation for forms.
+	// CallCancellable reserves separate wire cancellation capacity for forms.
 	CallCancellable(ctx context.Context, method string, params, result any) error
 }
 

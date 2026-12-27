@@ -125,10 +125,10 @@ ownership) is in [docs/concurrency.md](docs/concurrency.md).
   invalid tool arguments, unknown tools, sandbox violations and declined
   permission are reported as a `failed` tool call and sent back to the model.
 - **Agent-to-client requests block.** Only session workers call
-  `jsonrpc.Conn.CallPermission` or `CallCancellable`. Permissions reserve one
-  of 256 separate cancellation slots before ordinary admission. Cancellation
-  of an admitted, pending permission queues its original request ID before
-  the worker returns. Forms use best-effort cancellation on ordinary capacity.
+  `jsonrpc.Conn.CallPermission` or `CallCancellable`. Permissions and forms
+  have separate pools of 256 cancellation slots each. Reserve one before
+  ordinary admission. Cancelling an admitted, pending request queues
+  `$/cancel_request` with its original ID before the worker returns.
   Only an explicit permission allow can authorize a tool. Close replies,
   including `-32800`, follow worker completion and cleanup.
 - **MCP bindings belong to a model round.** Reconfiguration cannot redirect

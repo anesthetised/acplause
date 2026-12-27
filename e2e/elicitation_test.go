@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -203,7 +204,7 @@ func TestElicitationUnavailableOrInvalid(t *testing.T) {
 
 func TestElicitationCancellationAndLateAnswer(t *testing.T) {
 	t.Parallel()
-	for _, stop := range []string{"cancel", "close", "delete"} {
+	for _, stop := range []string{"cancel", "cancel and answer", "close", "delete"} {
 		t.Run(stop, func(t *testing.T) {
 			t.Parallel()
 			llm := newMockLLM(t)
@@ -211,23 +212,25 @@ func TestElicitationCancellationAndLateAnswer(t *testing.T) {
 			a, sid, _ := startedForms(t, llm)
 			a.accepted(a.prompt(sid, "ask"))
 			q := a.elicitationRequest()
-			if stop == "cancel" {
+			var stopped *message
+			switch stop {
+			case "cancel":
 				a.notify("session/cancel", map[string]any{"sessionId": sid})
-			} else {
-				a.ok("session/"+stop, map[string]any{"sessionId": sid}, nil)
+			case "cancel and answer":
+				a.send(fmt.Sprintf(`{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":%q}}
+{"jsonrpc":"2.0","id":%s,"result":{"action":"accept","content":%s}}`, sid, q.ID, typedQuestionAnswers))
+			default:
+				stopped = a.ok("session/"+stop, map[string]any{"sessionId": sid}, nil)
 			}
-			cancel := a.take(func(m *message) bool { return m.Method == "$/cancel_request" })
-			var params struct {
-				RequestID json.RawMessage `json:"requestId"`
-			}
-			_ = json.Unmarshal(cancel.Params, &params)
-			if string(params.RequestID) != string(q.ID) {
-				t.Fatalf("cancellation %s for %s", cancel.Params, q.ID)
-			}
+			cancel := a.cancellation(q)
 			updates := a.untilIdle(sid)
 			calls := filter(updates, "tool_call_update")
-			if len(calls) != 2 || calls[1].Status != "cancelled" || updates[len(updates)-1].StopReason != "cancelled" {
+			idle := updates[len(updates)-1]
+			if len(calls) != 2 || calls[1].Status != "cancelled" || idle.StopReason != "cancelled" {
 				t.Fatalf("cancel updates: %v", updates)
+			}
+			if cancel.seq >= calls[1].seq || (stopped != nil && idle.seq >= stopped.seq) {
+				t.Fatalf("cancel line %d, tool line %d, idle line %d, stop reply %+v", cancel.seq, calls[1].seq, idle.seq, stopped)
 			}
 			for _, u := range filter(updates, "state_update") {
 				if u.State == "running" && u.seq > q.seq {
@@ -237,7 +240,7 @@ func TestElicitationCancellationAndLateAnswer(t *testing.T) {
 			a.answer(q, map[string]any{"action": "accept", "content": json.RawMessage(typedQuestionAnswers)})
 			a.fails("_test/barrier", nil, -32601)
 			a.expectQuiet(func(m *message) bool {
-				return m.Method == "elicitation/create" || (m.Method == "session/update" && decodeUpdate(t, m).State == "running")
+				return m.Method == "$/cancel_request" || m.Method == "elicitation/create" || (m.Method == "session/update" && decodeUpdate(t, m).State == "running")
 			})
 			if llm.requestCount() != 1 {
 				t.Fatalf("late answer started another model round")

@@ -101,36 +101,39 @@ Live updates are the deliberate exception: `Session.send` notifies under
 `Conn.Notify` applies backpressure when the 256 ordinary slots are occupied.
 The writer releases replay credits under the registry mutex on dequeue.
 
-### Permission cancellation and stdout
+### Permission and form cancellation on stdout
 
-Each connection has two physical payload FIFOs. Before ordinary admission,
-`Conn.CallPermission` reserves one of 256 slots in the cancellation FIFO.
+Each connection has three FIFOs of 256 slots each. Before ordinary admission,
+`Conn.CallPermission` reserves a slot for permission cancellation and
+`Conn.CallCancellable` reserves one in a separate FIFO for form cancellation.
 Both capacity waits run on the worker without transport or session locks.
 Under `Conn.mu`, ordinary admission rechecks the context and connection,
 registers the waiter, queues the request, and appends its FIFO pointer to
 the writer's order channel. Every enqueue records one pointer there. Its
-capacity is the sum of both FIFO capacities, so a producer with a slot
+capacity is the sum of all three FIFO capacities, so a producer with a slot
 can always publish the line and its order under the lock.
 
-Under `Conn.mu`, delivery checks the pending permission's context. A live
-permission accepts its response and releases the reservation. If the context
+Under `Conn.mu`, delivery checks the pending call's context. A live
+call accepts its response and releases the reservation. If the context
 has ended, either delivery or the worker queues the original request ID in
 the reserved slot and wakes the caller with the context error. Removing the
 waiter under the same lock makes later responses harmless. The writer releases
-that slot when it dequeues the notification. A form uses a free ordinary slot
-when available. The worker checks cancellation again before tool execution
+that slot when it dequeues the notification. Session close waits for the
+worker, so the cancellation enters the writer's queue before the close reply.
+
+The worker checks cancellation again before tool execution
 and under `Session.mu` before storing a remembered decision.
 For an MCP tool, the permission context also checks the binding synchronously
 when the reader delivers an answer. This covers answers received before the
 binding's cancellation callback wakes the worker.
 
-Transport shutdown seals both FIFOs, releases pending calls and wakes
+Transport shutdown seals all three FIFOs, releases pending calls and wakes
 capacity waiters. The sole writer drains lines in order. After a failed
 write it discards remaining lines and releases their slots. During service
 the executable subscribes to SIGPIPE so a broken Unix stdout returns EPIPE.
 It reports the writer's error after agent cleanup, including during the
 final drain after stdin EOF.
-[ADR 0034](adr/0034-permission-request-cancellation.md)
+[ADR 0034](adr/0034-permission-request-cancellation.md) · [ADR 0046](adr/0046-form-request-cancellation.md)
 
 ## Goroutines
 
@@ -140,7 +143,7 @@ Per connection:
 | --- | --- | --- |
 | Read loop: handlers in arrival order | `Conn.Serve`, on `main`'s goroutine | input ends or the signal context is cancelled |
 | Line reader | `Conn.Serve` → `readLines` | input ends, transport shutdown interrupts a closable input, or at its next line after `Serve` returns |
-| Writer, the only stdout writer | `jsonrpc.NewConn` → `Conn.writeLoop` | `Conn.Close`, after flushing both FIFOs, or on write failure |
+| Writer, the only stdout writer | `jsonrpc.NewConn` → `Conn.writeLoop` | `Conn.Close`, after flushing all three FIFOs, or on write failure |
 | Catalog load | `agent.New` (`go a.catalog()`), then one per load or stale reload in `cacheCatalog` | the load finishes (bounded by `catalogTimeout`) |
 | Lease renewal | `agent.New` → `Agent.renewLeases` | `Agent.ctx` is cancelled |
 | Selection save, chained in request order | `Agent.rememberSelection` | its save finishes |

@@ -43,9 +43,9 @@ The [historical beta.4 audit](#beta4-audit) records earlier decisions.
 | `session/set_config_option` | client→agent | Covered | [Mode changes](#mode-changes-during-foreground-work), `e2e/selection_test.go`, `e2e/mode_test.go`, `e2e/speed_test.go` |
 | `session/update` | agent→client | Covered (see variants) | `e2e/replay_test.go`, `e2e/lifecycle_test.go` |
 | `session/request_permission` | agent→client | Covered | `e2e/permission_test.go`, `e2e/remembered_permission_test.go`. All four option kinds for the native shell (ADRs 0029 and 0030), once-only elsewhere |
-| `elicitation/create` | agent→client | Covered for forms in session scope with `toolCallId` | `e2e/elicitation_test.go`, `e2e/form_constraints_test.go`. Other scopes deferred in #139. See the [cancellation gap](acp-v2-field-audit.md#follow-ups). |
+| `elicitation/create` | agent→client | Covered for forms in session scope with `toolCallId` | `e2e/elicitation_test.go`, `e2e/form_constraints_test.go`. Other scopes deferred in #139. |
 | `elicitation/complete` | agent→client | Deferred #140 | no non-auth producer |
-| `$/cancel_request` | both | Partial, [#264](https://github.com/anesthetised/acplause/issues/264) | `internal/jsonrpc/cancellable_test.go`, `internal/jsonrpc/permission_test.go`, `internal/jsonrpc/conn_test.go`. [Full queues can drop form cancellation](acp-v2-field-audit.md#follow-ups). |
+| `$/cancel_request` | both | Covered | `internal/jsonrpc/conn_test.go`, `internal/jsonrpc/cancellable_test.go`, `internal/jsonrpc/permission_test.go`, `internal/agent/elicitation_test.go`, `e2e/elicitation_test.go`. [Reserved form cancellation](../adr/0046-form-request-cancellation.md). |
 | `auth/login` | client→agent | Excluded | ADR 0023 |
 | `auth/logout` | client→agent | Excluded | ADR 0023 |
 | `auth/status` | client→agent | Excluded | ADR 0023 |

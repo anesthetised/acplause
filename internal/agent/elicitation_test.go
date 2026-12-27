@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -149,6 +150,50 @@ func TestElicitationStopsWithSession(t *testing.T) {
 			c.write(map[string]any{"jsonrpc": "2.0", "id": q.ID, "result": map[string]any{"action": "accept", "content": json.RawMessage(typedQuestionAnswers)}})
 			c.fenceReader()
 		})
+	}
+}
+
+func TestCloseCancelsFormWithNoOrdinaryCapacity(t *testing.T) {
+	model := make(scriptedModel, 1)
+	model.callTool("question", "ask_user", questionArgs)
+	c := startAgent(t, t.TempDir(), model, nil)
+	c.formInitialize()
+	sid := c.newSession(t.TempDir())
+	c.selectModel(sid, "m")
+	c.await(c.prompt(sid, "ask"))
+	q := c.question()
+
+	// Keep the writer running so it can deliver the cancellation while
+	// final updates and the close reply still need ordinary capacity.
+	wire := c.agent.deps.replays.wire
+	var held []*jsonrpc.Reservation
+	for slot := wire.TryReserve(); slot != nil; slot = wire.TryReserve() {
+		held = append(held, slot)
+	}
+	release := sync.OnceFunc(func() {
+		for _, slot := range held {
+			if err := slot.Enqueue(nil, nil, nil); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	defer release()
+	closing := c.send(acp.MethodSessionClose, map[string]any{"sessionId": sid})
+	select {
+	case raw := <-c.cancellations:
+		var params struct{ RequestID int }
+		if err := json.Unmarshal(raw, &params); err != nil || params.RequestID != q.ID {
+			t.Fatalf("cancellation %s for form %d: %v", raw, q.ID, err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("form cancellation waited for ordinary capacity")
+	}
+	release()
+	if r := c.await(closing); r.Error != nil {
+		t.Fatal(r.Error)
+	}
+	if idle := lastIdle(c.untilIdle(sid)); idle.Update.StopReason != "cancelled" {
+		t.Fatalf("closing turn: %+v", idle)
 	}
 }
 

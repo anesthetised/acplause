@@ -330,10 +330,11 @@ transitions; exclude private answers, prompts, credentials and headers.
    tool → idle. Confirm the model acknowledges the answers.
 3. Repeat and decline/dismiss the card. Confirm an explicit failed tool result
    reaches the model; dismissing a card does not itself cancel the whole turn.
-4. Cancel the turn while the card is open. Confirm best-effort `$/cancel_request`
+4. Cancel the turn while the card is open. Confirm `$/cancel_request`
    references the original request ID, the tool becomes cancelled, and the turn
    ends idle(cancelled). A late answer must not restart model work. Repeat with
-   session close/delete where the client exposes those actions.
+   session close/delete where the client exposes those actions. Check that the
+   cancellation and final idle update precede the close response.
 5. Resume the same live ACP session while waiting. Confirm the pending tool and
    `requires_action` replay before the resume response, with no second question
    request. Answer the original card and confirm only one result.

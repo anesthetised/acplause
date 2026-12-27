@@ -173,17 +173,20 @@ Questions can also set constraints, which the agent checks again on the answer:
 Constraints that do not fit the question's type, inconsistent bounds, duplicate
 choices and invalid defaults fail the call before any form is sent.
 
-Cancelling, closing or deleting the session stops waiting and sends best-effort
-`$/cancel_request`. Late replies cannot restart work. Same-connection resume
-replays the pending tool without reissuing the form; a process restart restores
-finished results or fails interrupted questions. Form support is renegotiated on
+Cancelling, closing or deleting the session queues `$/cancel_request` for
+the pending form with its original request ID, even when ordinary output is
+full. The cancellation precedes the close reply. Late replies cannot restart
+work. Same-connection resume replays the pending tool without reissuing
+the form. A process restart restores finished results or fails interrupted
+questions. Form support is renegotiated on
 every connection. Clients without it receive no `ask_user` tool and the model can
 ask in text. Malformed optional capability values are treated as unsupported,
 so they do not prevent initialization. This does not enable MCP server
 elicitation. See
 [ADR 0011](adr/0011-structured-user-questions.md),
 [ADR 0017](adr/0017-multiselect-questions.md),
-[ADR 0027](adr/0027-typed-user-questions.md) and the
+[ADR 0027](adr/0027-typed-user-questions.md),
+[ADR 0046](adr/0046-form-request-cancellation.md) and the
 [T3 form smoke procedure](testing/t3-first-class-smoke.md). Native T3 form
 answers and turn cancellation were verified; the procedure distinguishes those
 observations from extended lifecycle cases covered only by automated tests.
