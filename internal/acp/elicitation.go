@@ -65,6 +65,6 @@ type ElicitationEnumItems struct {
 // ElicitationResponse retains answer JSON until the requested fields validate.
 // Unknown actions are readable but never accepted as answers.
 type ElicitationResponse struct {
-	Action  string          `json:"action"`
-	Content json.RawMessage `json:"content"`
+	Action  string          `json:"action,case:strict"`
+	Content json.RawMessage `json:"content,case:strict"`
 }

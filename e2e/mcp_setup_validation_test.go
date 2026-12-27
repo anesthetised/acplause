@@ -85,6 +85,9 @@ func TestMCPSetupValidation(t *testing.T) {
 		{candidate, map[string]any{"type": "sse", "name": "legacy", "url": peer.URL + "/rejected"}},
 		{candidate, map[string]any{"type": "_future", "headers": ignored}},
 		{candidate, candidate},
+		{candidate, map[string]any{"type": "stdio", "name": "s", "command": filepath.Join(cwd, "unused"), "args": []any{nil}}},
+		{candidate, map[string]any{"type": "stdio", "name": "s", "command": filepath.Join(cwd, "unused"), "env": []any{map[string]any{"name": "K", "value": nil}}}},
+		{candidate, map[string]any{"type": "http", "name": "h", "url": peer.URL + "/rejected", "headers": []any{map[string]any{"name": "X-Key", "Value": ignored}}}},
 	}
 	checkRejected := func(method string, params map[string]any) {
 		t.Helper()

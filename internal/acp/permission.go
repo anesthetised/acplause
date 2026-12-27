@@ -46,7 +46,7 @@ const OutcomeSelected = "selected"
 // RequestPermissionResponse is the client's answer.
 type RequestPermissionResponse struct {
 	Outcome struct {
-		Outcome  string `json:"outcome"`
-		OptionID string `json:"optionId"` // selected
-	} `json:"outcome"`
+		Outcome  string `json:"outcome,case:strict"`
+		OptionID string `json:"optionId,case:strict"` // selected
+	} `json:"outcome,case:strict"`
 }

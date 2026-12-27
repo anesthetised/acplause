@@ -11,9 +11,9 @@ var errUnsupportedSystemPrompt = errors.New("systemPrompt is not supported")
 
 // NewSessionRequest is the params of session/new.
 type NewSessionRequest struct {
-	Cwd                   string                       `json:"cwd"`
-	AdditionalDirectories []string                     `json:"additionalDirectories"`
-	MCPServers            []MCPServer                  `json:"mcpServers"`
+	Cwd                   string                       `json:"cwd,case:strict"`
+	AdditionalDirectories []string                     `json:"additionalDirectories,case:strict"`
+	MCPServers            []MCPServer                  `json:"mcpServers,case:strict"`
 	ConfigOptions         []InitialSessionConfigOption `json:"configOptions,omitempty,case:strict"`
 
 	// SystemPrompt is captured only to reject non-null values during validation.
@@ -49,12 +49,12 @@ type AvailableCommand struct {
 
 // ResumeSessionRequest is the params of session/resume.
 type ResumeSessionRequest struct {
-	SessionID             string                       `json:"sessionId"`
-	Cwd                   string                       `json:"cwd"`
-	AdditionalDirectories []string                     `json:"additionalDirectories"`
-	MCPServers            []MCPServer                  `json:"mcpServers"`
+	SessionID             string                       `json:"sessionId,case:strict"`
+	Cwd                   string                       `json:"cwd,case:strict"`
+	AdditionalDirectories []string                     `json:"additionalDirectories,case:strict"`
+	MCPServers            []MCPServer                  `json:"mcpServers,case:strict"`
 	ConfigOptions         []InitialSessionConfigOption `json:"configOptions,omitempty,case:strict"`
-	ReplayFrom            *ReplayFrom                  `json:"replayFrom"`
+	ReplayFrom            *ReplayFrom                  `json:"replayFrom,case:strict"`
 
 	// SystemPrompt is captured only to reject non-null values during validation.
 	SystemPrompt *json.RawMessage `json:"systemPrompt,omitempty,case:strict"`
@@ -81,7 +81,7 @@ func (r ResumeSessionRequest) Validate() error {
 
 // ReplayFrom is a history replay cursor.
 type ReplayFrom struct {
-	Type string `json:"type"`
+	Type string `json:"type,case:strict"`
 }
 
 // ReplayFromStart replays all retained history.
@@ -95,7 +95,7 @@ type ResumeSessionResponse struct {
 
 // CloseSessionRequest is the params of session/close.
 type CloseSessionRequest struct {
-	SessionID string `json:"sessionId"`
+	SessionID string `json:"sessionId,case:strict"`
 }
 
 // Validate implements jsonrpc's params validation.
@@ -106,7 +106,7 @@ type CloseSessionResponse struct{}
 
 // DeleteSessionRequest is the params of session/delete.
 type DeleteSessionRequest struct {
-	SessionID string `json:"sessionId"`
+	SessionID string `json:"sessionId,case:strict"`
 }
 
 // Validate implements jsonrpc's params validation.
@@ -117,7 +117,7 @@ type DeleteSessionResponse struct{}
 
 // CancelSessionNotification is the params of session/cancel.
 type CancelSessionNotification struct {
-	SessionID string `json:"sessionId"`
+	SessionID string `json:"sessionId,case:strict"`
 }
 
 // Validate implements jsonrpc's params validation.
@@ -126,16 +126,16 @@ func (n CancelSessionNotification) Validate() error { return requireSessionID(n.
 // ListSessionsRequest is the params of session/list. Both fields are
 // optional; null and omission are the same.
 type ListSessionsRequest struct {
-	Cwd    string `json:"cwd"`
-	Cursor string `json:"cursor"`
+	Cwd    *string `json:"cwd,case:strict"`
+	Cursor string  `json:"cursor,case:strict"`
 }
 
 // Validate implements jsonrpc's params validation.
 func (r ListSessionsRequest) Validate() error {
-	if r.Cwd == "" {
+	if r.Cwd == nil {
 		return nil
 	}
-	return requireAbsolute("cwd", r.Cwd)
+	return requireAbsolute("cwd", *r.Cwd)
 }
 
 // ListSessionsResponse is one page of session/list results. NextCursor is
@@ -156,10 +156,10 @@ type SessionInfo struct {
 
 // SetConfigOptionRequest is the params of session/set_config_option.
 type SetConfigOptionRequest struct {
-	SessionID string          `json:"sessionId"`
-	ConfigID  string          `json:"configId"`
-	Type      string          `json:"type"`
-	Value     json.RawMessage `json:"value"`
+	SessionID string          `json:"sessionId,case:strict"`
+	ConfigID  string          `json:"configId,case:strict"`
+	Type      string          `json:"type,case:strict"`
+	Value     json.RawMessage `json:"value,case:strict"`
 }
 
 // Config value shapes.

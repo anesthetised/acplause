@@ -496,7 +496,11 @@ func (a *Agent) listSessions(ctx context.Context, req acp.ListSessionsRequest) (
 	}
 	reply := jsonrpc.NewReply(ctx)
 	a.jobs.Go(func() { // Shutdown waits for it: the store closes after Shutdown
-		sessions, more, err := a.cfg.Store.List(a.ctx, req.Cwd, offset, listPageSize)
+		var cwd string
+		if req.Cwd != nil {
+			cwd = *req.Cwd
+		}
+		sessions, more, err := a.cfg.Store.List(a.ctx, cwd, offset, listPageSize)
 		if err != nil {
 			reply.Reject(jsonrpc.NewError(jsonrpc.CodeInternalError, "cannot list sessions: %v", err))
 			return

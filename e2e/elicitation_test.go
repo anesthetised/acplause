@@ -102,6 +102,7 @@ func TestElicitationAnswers(t *testing.T) {
 	}{
 		{"accept", formAnswer("accept"), true}, {"decline", formAnswer("decline"), false},
 		{"cancel", formAnswer("cancel"), false}, {"unknown", formAnswer("_future"), false},
+		{"mis-cased content", map[string]any{"action": "accept", "Content": formAnswer("accept")["content"]}, false},
 		{"missing required", map[string]any{"action": "accept", "content": map[string]any{"choice": "a"}}, false},
 		{"enum mismatch", map[string]any{"action": "accept", "content": map[string]any{"choice": "c", "detail": "ok", "last": ""}}, false},
 		{"wrong type", map[string]any{"action": "accept", "content": map[string]any{"choice": "a", "detail": false, "last": ""}}, false},

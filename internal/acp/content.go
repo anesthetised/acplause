@@ -192,8 +192,8 @@ func (k *IdempotencyKey) UnmarshalJSON(data []byte) error {
 
 // PromptRequest is the params of session/prompt.
 type PromptRequest struct {
-	SessionID      string         `json:"sessionId"`
-	Prompt         []ContentBlock `json:"prompt"`
+	SessionID      string         `json:"sessionId,case:strict"`
+	Prompt         []ContentBlock `json:"prompt,case:strict"`
 	IdempotencyKey IdempotencyKey `json:"idempotencyKey,omitempty,case:strict"`
 }
 

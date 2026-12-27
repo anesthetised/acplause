@@ -335,3 +335,35 @@ func TestSessionInfoUpdateFollowsActivity(t *testing.T) {
 	checkPatch(second[1], "")
 	checkList(second[1]) // Model output was saved before the turn became idle.
 }
+
+func TestSessionFieldsAndListFilter(t *testing.T) {
+	t.Parallel()
+	a := start(t, newMockLLM(t))
+	a.initialize()
+	cwd, other := t.TempDir(), t.TempDir()
+	path, _ := json.Marshal(cwd)
+	extra, _ := json.Marshal(other)
+	var created newSessionResult
+	a.ok("session/new", json.RawMessage(`{"cwd":`+string(path)+`,"Cwd":`+string(extra)+`}`), &created)
+	a.newSession(other)
+	var list listResult
+	a.ok("session/list", map[string]any{"cwd": cwd, "Cwd": false}, &list)
+	if len(list.Sessions) != 1 || list.Sessions[0].SessionID != created.SessionID {
+		t.Fatalf("filtered sessions: %+v", list)
+	}
+	for _, params := range []map[string]any{{}, {"cwd": nil}} {
+		a.ok("session/list", params, &list)
+		if len(list.Sessions) != 2 {
+			t.Fatalf("unfiltered sessions: %+v", list)
+		}
+	}
+	a.fails("session/list", map[string]any{"cwd": ""}, -32602)
+	a.fails("session/list", map[string]any{"cwd": "relative"}, -32602)
+
+	sid, _ := json.Marshal(created.SessionID)
+	var result newSessionResult
+	a.ok("session/set_config_option", json.RawMessage(`{"sessionId":`+string(sid)+`,"configId":"mode","type":"id","value":"plan","Value":"build"}`), &result)
+	if got := configByID(t, result.ConfigOptions, "mode").CurrentValue; got != "plan" {
+		t.Fatalf("unexpected mode %v", got)
+	}
+}
