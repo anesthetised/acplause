@@ -18,10 +18,13 @@ func TestPromptContentValidation(t *testing.T) {
 		{"missing text", `{"type":"text"}`, "text is required"},
 		{"null text", `{"type":"text","text":null}`, "text is required"},
 		{"wrong case", `{"type":"text","Text":"opaque"}`, "text is required"},
+		{"wrong case type", `{"Type":"text","text":"x"}`, "content block type is required"},
 		{"missing image data", `{"type":"image","mimeType":"image/png"}`, "data is required"},
 		{"missing image MIME type", `{"type":"image","data":"AA=="}`, "mimeType is required"},
 		{"invalid image URI", `{"type":"image","data":"AA==","mimeType":"image/png","uri":"relative"}`, "absolute URI"},
 		{"missing link name", `{"type":"resource_link","uri":"file:///x"}`, "name is required"},
+		{"null link name", `{"type":"resource_link","uri":"file:///x","name":null,"Name":"ignored"}`, "name is required"},
+		{"missing link URI", `{"type":"resource_link","name":"x","URI":"file:///x"}`, "uri is required"},
 		{"invalid link description", `{"type":"resource_link","uri":"file:///x","name":"x","description":{}}`, "description"},
 		{"relative link", `{"type":"resource_link","uri":"./x","name":"x"}`, "absolute URI"},
 		{"negative size", `{"type":"resource_link","uri":"file:///x","name":"x","size":-1}`, "size"},
@@ -34,6 +37,7 @@ func TestPromptContentValidation(t *testing.T) {
 		{"missing resource", `{"type":"resource","resource":null}`, "resource is required"},
 		{"missing resource contents", `{"type":"resource","resource":{"uri":"file:///x"}}`, "text or blob"},
 		{"missing resource URI", `{"type":"resource","resource":{"text":"x"}}`, "uri is required"},
+		{"relative resource URI", `{"type":"resource","resource":{"uri":"./x","text":"body"}}`, "absolute URI"},
 		{"invalid resource blob", `{"type":"resource","resource":{"uri":"file:///x","blob":"!"}}`, "base64"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

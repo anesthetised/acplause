@@ -22,6 +22,9 @@ func TestPromptContentAdmissionAndReplay(t *testing.T) {
 		`{"type":"audio","mimeType":"audio/wav","data":"AA=="}`,
 		`{"type":"_vendor_block","payload":7}`,
 		`{"type":"future_block","payload":7}`,
+		`{"type":"resource_link","uri":"relative","name":"x","icons":[null]}`,
+		`{"type":"resource","resource":{"uri":"file:///w/x","blob":"!","_meta":false}}`,
+		`{"type":"image","data":"AA==","MimeType":"image/png","uri":false}`,
 		`{"type":"resource_link","uri":"file:///w/x","name":"x","size":-1}`,
 		`{"type":"text","text":null}`,
 	} {
