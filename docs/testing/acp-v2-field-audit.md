@@ -7,8 +7,7 @@ It follows the [pinned schema](../../testdata/schema/v2/schema.json) and
 It covers what acplause reads, forwards, saves or produces. Client rendering
 and optional features with no producer have separate entries in the matrix.
 
-The [remaining follow-ups](#follow-ups) cover recovery of optional prompt
-fields and the limits of metadata forwarding.
+The [remaining follow-up](#follow-ups) covers the limits of metadata forwarding.
 
 ## How to read the schema
 
@@ -64,12 +63,13 @@ blocks that new submissions cannot use.
   link labels and URIs, embedded text, omission markers for blobs and
   separately validated images. See `internal/agent/text.go`,
   `e2e/lifecycle_test.go` and `e2e/prompt_images_test.go`.
-- **Recovery differs from the annotations.** The validator rejects malformed
-  optional block fields such as negative link size, invalid priority, a
-  relative image URI or array-valued `_meta`. It also rejects invalid entries
-  in all three incoming lists marked for skipping (`audience`, `icons`,
-  `sizes`). It never echoes a partly repaired block. The operational
-  `prompt` array itself has no such annotation.
+- [ADR 0047](../adr/0047-prompt-field-recovery.md) applies recovery before
+  insertion. Invalid optional fields such as negative link size, invalid
+  priority, a relative image URI or array-valued `_meta` are omitted.
+  `audience`, `icons` and `sizes` skip invalid items. An icon with a valid
+  source keeps its other fields after recovery. The `prompt` array itself
+  never skips a block. Echo and restart replay use the same recovered
+  content in `e2e/prompt_content_test.go`.
 - Request, capability and response `_meta` outside echoed content is ignored.
   No trace context or custom capability is inferred. Under the [patch rules][meta],
   omission leaves entity metadata alone, null clears all keys and a null
@@ -150,12 +150,7 @@ not accept arbitrary `session/update` streams from clients.
 
 ## Follow-ups
 
-1. **[Resolve optional prompt recovery](https://github.com/anesthetised/acplause/issues/265).** Compare strict rejection with the
-   schema's fallback and item-skipping annotations. Any change must keep
-   accepted content faithful across echo and restart while ensuring valid
-   outgoing frames. Test mixed valid and invalid icons, sizes and audiences,
-   separately from required fields and unsupported blocks.
-2. **[Define metadata retention at projection boundaries](https://github.com/anesthetised/acplause/issues/266).** Review which MCP
+1. **[Define metadata retention at projection boundaries](https://github.com/anesthetised/acplause/issues/266).** Review which MCP
    metadata can safely follow transformed content under [extensibility][meta].
    Cover nested metadata, annotations and redaction in projection and restart
    tests. Before adding new transcript producers, specify how older readers

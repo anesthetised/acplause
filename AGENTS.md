@@ -120,7 +120,9 @@ ownership) is in [docs/concurrency.md](docs/concurrency.md).
   `>` and `&` unescaped.
 - **Forward compatibility.** Unknown fields and `_`-prefixed variants must not
   break parsing. New prompts reject unsupported block types before insertion.
-  Accepted blocks are echoed verbatim, and stored opaque blocks remain replayable.
+  Recover only schema-marked optional fields and list items before insertion
+  (ADR 0047). Echo and replay the same accepted blocks. Keep valid blocks
+  verbatim and preserve stored opaque blocks without reapplying recovery.
 - **Errors meant for the model are tool results**, not protocol errors:
   invalid tool arguments, unknown tools, sandbox violations and declined
   permission are reported as a `failed` tool call and sent back to the model.

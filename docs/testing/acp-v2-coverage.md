@@ -130,6 +130,7 @@ The last three markers belong to individual updates.
 | Embedded blob resources | Partial, #156 | Valid prompt blobs survive echo and replay. The model gets an omission marker. MCP blobs are omitted. `e2e/prompt_content_test.go`, `internal/agent/mcp.go` |
 | Assistant image/audio output | Deferred #155 | No assistant media producer. |
 | Unknown fields and `_meta` on prompt blocks | Covered on echo and replay | `e2e/prompt_content_test.go`, `e2e/opaque_content_test.go`, `internal/agent/prompt_images_test.go` |
+| Optional prompt fields and list recovery | Covered | `internal/acp/prompt_content_test.go`, `e2e/prompt_content_test.go`, [ADR 0047](../adr/0047-prompt-field-recovery.md) |
 | Rejection of unadvertised prompt block types | Covered | Audio, custom and future types fail with `-32602` before insertion. `internal/acp/prompt_content_test.go`, `e2e/prompt_content_test.go` |
 | Tool content `content`, `diff`, `terminal` | Covered | `e2e/tools_test.go`, `e2e/edit_batch_test.go`, `e2e/terminal_test.go` |
 | Tool content `session` | Unsupported | No child session reference producer. |
@@ -217,8 +218,9 @@ leave pending calls available for valid replies. Explicit `params: null` remains
 equivalent to omitted parameters for existing clients.
 [Transport tests](../../internal/jsonrpc/envelope_test.go) · [Stdio tests](../../e2e/envelope_test.go) · [Communication model][beta-envelope] · [Beta.4 schema][beta-schema]
 
-Prompt validation rejects unadvertised content types and malformed known fields,
-including negative resource link sizes, before insertion. Accepted content keeps
+The beta.4 implementation rejected negative link sizes along with malformed
+required fields. [ADR 0047](../adr/0047-prompt-field-recovery.md) introduced
+optional-field recovery for beta.9. Accepted content keeps
 its opaque fields in echo and replay. Stored opaque block types remain replayable.
 Empty prompt arrays remain accepted as permitted by beta.4.
 [Stdio coverage](../../e2e/prompt_content_test.go) · [Prompt contents][beta-prompt]

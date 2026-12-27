@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
-	"fmt"
 	"unicode/utf8"
 
 	"github.com/anesthetised/acplause/internal/jsonrpc"
@@ -202,16 +201,8 @@ func (r PromptRequest) Validate() error {
 	if r.Prompt == nil {
 		return errors.Join(requireSessionID(r.SessionID), errors.New("prompt is required"))
 	}
-	if err := requireSessionID(r.SessionID); err != nil {
-		return err
-	}
-	// Beta.4 permits accepting an empty array. Keep the existing behavior.
-	for i, b := range r.Prompt {
-		if err := b.validatePrompt(); err != nil {
-			return fmt.Errorf("prompt[%d]: %w", i, err)
-		}
-	}
-	return nil
+	// Beta.9 permits accepting an empty array.
+	return requireSessionID(r.SessionID)
 }
 
 // PromptResponse acknowledges insertion of the user message.

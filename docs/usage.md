@@ -104,7 +104,13 @@ See [ADR 0013](adr/0013-plan-build-mode.md) and [ADR 0044](adr/0044-turn-executi
 Prompts may embed resources (`session.prompt.embeddedContext`). A text
 resource reaches the model as `<resource uri="...">` with its contents; a blob
 resource is replaced by a one-line note naming its URI. The client still gets
-every block echoed back unchanged.
+the embedded contents in echo and replay.
+
+Valid prompt blocks keep their original fields. A malformed optional field
+such as an image URI is omitted. Invalid audience entries, icons and icon
+sizes are skipped individually. Echo and replay show the same recovered
+prompt. A missing required field or unsupported block still rejects the
+entire prompt before insertion. See [ADR 0047](adr/0047-prompt-field-recovery.md).
 
 ## Prompt images
 
