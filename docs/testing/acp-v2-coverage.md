@@ -30,7 +30,7 @@ implemented, parked by the maintainer (needs a design decision first);
 | `session/resume` | client→agent | Covered | `e2e/replay_unix_test.go`, `internal/agent/resume_setup_test.go` |
 | `session/close` | client→agent | Covered | `e2e/sessions_test.go`, `e2e/store_retake_test.go` |
 | `session/delete` | client→agent | Covered | `e2e/delete_test.go` |
-| `session/set_title` | client→agent | Unsupported | `session.title` is not advertised. Generated titles still appear in `session/list` and `session_info_update`. |
+| `session/set_title` | client→agent | Covered | `e2e/session_title_test.go`, `internal/agent/title_test.go`, [ADR 0045](../adr/0045-session-titles.md). |
 | `session/set_config_option` | client→agent | [Covered](#mode-changes-during-foreground-work) | `e2e/selection_test.go`, `e2e/mode_test.go`, `e2e/speed_test.go` |
 | `session/update` | agent→client | Covered (see variants) | `e2e/` replay and lifecycle tests |
 | `session/request_permission` | agent→client | Covered | `e2e/permission_test.go`, `e2e/remembered_permission_test.go`; all four option kinds for `bash` (ADR 0029), once-only elsewhere |

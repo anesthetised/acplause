@@ -527,3 +527,47 @@ func TestTranscriptKeyIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestSetTitleDoesNotTakeOwnership(t *testing.T) {
+	dir := t.TempDir()
+	a, b := open(t, dir, "a"), open(t, dir, "b")
+	now := time.Now()
+	a.now = func() time.Time { return now }
+	b.now = a.now
+	row := session("s", "idle")
+	if _, err := a.SetTitle(ctx, row.ID, "missing", false); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing session: %v", err)
+	}
+	if err := a.Create(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.SetTitle(ctx, row.ID, "unfenced", false); err == nil {
+		t.Fatal("allowed a local write before publication")
+	}
+	if owned, err := a.SetTitle(ctx, row.ID, "local", true); err != nil || !owned {
+		t.Fatalf("local rename: owned=%v err=%v", owned, err)
+	}
+	if _, err := b.SetTitle(ctx, row.ID, "foreign", false); !errors.Is(err, ErrBusy) {
+		t.Fatalf("foreign idle lease: %v", err)
+	}
+	if err := a.CheckOwner(ctx, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(leaseTTL)
+	if owned, err := b.SetTitle(ctx, row.ID, "after expiry", false); err != nil || owned {
+		t.Fatalf("expired lease: owned=%v err=%v", owned, err)
+	}
+	if err := a.Save(ctx, row, nil, nil, nil); !errors.Is(err, ErrLost) {
+		t.Fatalf("expired writer: %v", err)
+	}
+	for _, st := range []*Store{a, b} {
+		lost, err := st.Renew(ctx, []string{row.ID})
+		if err != nil || !slices.Equal(lost, []string{row.ID}) {
+			t.Fatalf("renew: lost=%v err=%v", lost, err)
+		}
+	}
+	loaded, err := a.Acquire(ctx, row.ID)
+	if err != nil || loaded.Title != "after expiry" || loaded.AlreadyOwned || !loaded.UpdatedAt.Equal(row.UpdatedAt) {
+		t.Fatalf("reacquired session: %+v, %v", loaded, err)
+	}
+}

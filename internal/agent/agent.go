@@ -234,6 +234,7 @@ func (a *Agent) Methods() jsonrpc.Methods {
 			acp.MethodSessionResume:    jsonrpc.Handle(a.resumeSession),
 			acp.MethodSessionClose:     jsonrpc.Handle(a.closeSession),
 			acp.MethodSessionDelete:    jsonrpc.Handle(a.deleteSession),
+			acp.MethodSessionSetTitle:  jsonrpc.Handle(a.setSessionTitle),
 			acp.MethodSessionSetConfig: jsonrpc.Handle(a.setConfigOption),
 		},
 		Notifications: map[string]jsonrpc.Handler{
@@ -299,6 +300,7 @@ func (a *Agent) initialize(_ context.Context, params json.RawMessage) (any, erro
 				AdditionalDirectories: &acp.Supported{},
 				Delete:                &acp.Supported{},
 				Options:               &acp.Supported{},
+				Title:                 &acp.Supported{},
 			},
 		},
 	}
@@ -429,7 +431,7 @@ func (a *Agent) prompt(ctx context.Context, req acp.PromptRequest) (any, error) 
 	// A setter or another prompt can keep a completed setup in the chain.
 	// Only setup still in progress at receipt can fail this prompt.
 	setup := previous
-	for setup != nil && (setup.prompt || setup.config) {
+	for setup != nil && (setup.prompt || setup.setter) {
 		setup = setup.previous
 	}
 	if !setup.pending() {
@@ -892,7 +894,7 @@ func (a *Agent) setConfigOption(ctx context.Context, req acp.SetConfigOptionRequ
 		return a.rejectLater(reply, acp.ErrSessionNotFound(req.SessionID))
 	}
 	op := a.reserveOperation(ctx, req.SessionID, false, false)
-	op.staged, op.config = staged, true
+	op.staged, op.setter = staged, true
 	op.reply = reply
 	op.owed = a.deps.replays.owe(req.SessionID)
 	var selection *modelSelection
@@ -916,27 +918,30 @@ func (a *Agent) setConfigOption(ctx context.Context, req acp.SetConfigOptionRequ
 		if selection != nil {
 			*selection = snapshot.selection
 		}
-		s.publishConfigOption(reply, snapshot, op.owed)
+		var update acp.Update
+		if snapshot.changed {
+			update = acp.ConfigOptionUpdate{ConfigOptions: snapshot.options}
+		}
+		op.publishSetter(s, acp.SetConfigOptionResponse{ConfigOptions: snapshot.options}, update)
 		return nil
 	})
 	return reply, nil
 }
 
-// publishConfigOption completes committed work even if the request or session
-// was cancelled in the meantime. The operation chain keeps later snapshots
-// behind this one, and the replay obligation covers the wait for output capacity.
-func (s *Session) publishConfigOption(reply *jsonrpc.Reply, snapshot configSnapshot, owed *outputObligation) {
-	result := acp.SetConfigOptionResponse{ConfigOptions: snapshot.options}
-	update := acp.ConfigOptionUpdate{ConfigOptions: snapshot.options}
+// publishSetter completes committed work even if the request was cancelled
+// during the write. A stored-only change has no session or live update.
+func (op *sessionOperation) publishSetter(s *Session, result any, update acp.Update) {
+	reply := op.reply.(*jsonrpc.Reply)
+	owed := op.owed
 	if owed.streams.wire == nil {
-		if snapshot.changed {
+		if update != nil {
 			_ = s.notify(update)
 		}
 		reply.Resolve(result)
 		return
 	}
 	var lines [][]byte
-	if snapshot.changed {
+	if update != nil {
 		line, err := jsonrpc.NotificationLine(acp.MethodSessionUpdate, acp.SessionNotification{SessionID: s.id, Update: update})
 		if err != nil {
 			reply.Reject(err)
