@@ -25,7 +25,11 @@ test processes; the binary built separately by the e2e harness is not included.
 
 The end-to-end tests in `e2e/` build the binary, drive it over stdio against
 a scripted SSE server and validate every message it writes against the ACP
-schema. Decisions are recorded in [architecture decisions](adr).
+schema. When refreshing the schema, update the [ACP coverage matrix](testing/acp-v2-coverage.md)
+and [field audit](testing/acp-v2-field-audit.md). Run
+`go test ./internal/acp -run '^TestCoverageMatrix$'` to check the pin,
+inventory, directions and local evidence paths. The test also runs in
+`just check`. Decisions are recorded in [architecture decisions](adr).
 
 Notes for coding agents are in [AGENTS.md](../AGENTS.md).
 

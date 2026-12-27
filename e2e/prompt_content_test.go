@@ -34,7 +34,11 @@ func TestPromptContentAdmissionAndReplay(t *testing.T) {
 		t.Fatalf("rejected prompts made %d model requests", got)
 	}
 
-	const valid = `[{"type":"text","text":"review this","Text":false,"annotations":{"audience":["_custom","future_role"],"priority":1,"future":true},"_meta":{"example.test/data":9007199254740993}},{"type":"resource_link","uri":"file:///w/x","name":"x","size":0,"future":{"value":true}},{"type":"resource","resource":{"uri":"file:///w/blob","blob":"AA==","text":42}}]`
+	// Preserve nullable fields and nested extensions byte-for-byte without
+	// projecting them into model text, even after a process restart.
+	const valid = `[{"type":"text","text":"review this","Text":false,"annotations":{"audience":["_custom","future_role"],"priority":1,"future":true,"_meta":null},"_meta":{"example.test/data":9007199254740993}},` +
+		`{"type":"resource_link","uri":"file:///w/x","name":"x","size":0,"title":null,"icons":[{"src":"https://example.test/x","sizes":null,"theme":"_custom","_meta":{"example.test/nested":{"flag":null}}}],"future":{"value":true}},` +
+		`{"type":"resource","annotations":null,"resource":{"uri":"file:///w/blob","blob":"AA==","text":42,"_meta":null}}]`
 	id, _ := a.accepted(a.request("session/prompt", params(valid)))
 	checkUserMessage := func(updates []update) {
 		t.Helper()
