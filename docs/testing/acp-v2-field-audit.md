@@ -7,8 +7,6 @@ It follows the [pinned schema](../../testdata/schema/v2/schema.json) and
 It covers what acplause reads, forwards, saves or produces. Client rendering
 and optional features with no producer have separate entries in the matrix.
 
-The [remaining follow-up](#follow-ups) covers the limits of metadata forwarding.
-
 ## How to read the schema
 
 For each method, inspect its request, response or notification in `$defs`,
@@ -74,14 +72,16 @@ blocks that new submissions cannot use.
   No trace context or custom capability is inferred. Under the [patch rules][meta],
   omission leaves entity metadata alone, null clears all keys and a null
   member removes that key. Chunk metadata belongs to the chunk. The agent
-  emits no entity metadata patches or clears. A block's metadata stays
+  generates no entity metadata patches or clears. Replay preserves stored
+  patches as supplied. A block's metadata stays
   nested in the content. No general-purpose metadata merge is implemented.
-- `internal/agent/mcp.go` builds new tool content from MCP results. It
-  flattens text, links and embedded text and reconstructs validated images.
-  It retains structured JSON within the output limit. The projection drops original
-  per-block annotations, image URIs and `_meta`. For images this is an
-  intentional trust boundary. `e2e/mcp_images_test.go` requires exactly
-  the type, MIME type and validated data on each reconstructed image.
+- [ADR 0048](../adr/0048-replay-metadata.md) covers MCP projection.
+  `internal/agent/mcp.go` renders text, links and embedded text, keeping
+  resource URIs. Reconstructed images carry only type, MIME type and
+  validated data. MCP protocol `_meta`, annotations and image URIs stay
+  out of the result. Application `structuredContent` keeps all keys within
+  the output limit. `internal/agent/mcp_test.go` and `e2e/mcp_images_test.go`
+  check both boundaries, including model history and restart.
 
 ## Agent requests and client replies
 
@@ -115,11 +115,14 @@ Cold admission depends on successful response delivery. See
 `e2e/sessions_test.go`, `e2e/replay_test.go`, `internal/agent/replay_admission_test.go`
 and [ADR 0035](../adr/0035-resume-write-and-replay-admission.md).
 
-**Storage boundary.** `internal/agent/persist.go` recognizes the agent's own
-transcript entry kinds. An unknown stored kind fails restoration. Typed
-outer updates and tool-content wrappers can lose unknown properties on
-decode. Raw blocks and plans have stronger preservation. The agent does
-not accept arbitrary `session/update` streams from clients.
+**Storage boundary.** For known transcript kinds, replay preserves opaque
+fields and `_meta` on updates, tool content variants, diffs, locations and
+terminal objects. Blocks and plan snapshots retain their raw JSON.
+Recovery can still replace unfinished results and statuses. An unknown row
+kind fails resume before any transcript rewrite. Plan removals keep the
+empty snapshot for older readers. See `internal/acp/replay.go`,
+`internal/agent/transcript_metadata_test.go` and `e2e/transcript_compat_test.go`.
+The agent does not accept arbitrary `session/update` streams from clients.
 
 ## JSON-RPC and cancellation
 
@@ -147,14 +150,6 @@ not accept arbitrary `session/update` streams from clients.
   cancellation and cleanup before replying. See `internal/jsonrpc/permission_test.go`,
   `internal/jsonrpc/cancellable_test.go`, `internal/agent/elicitation_test.go`,
   `e2e/permission_test.go` and `e2e/elicitation_test.go`.
-
-## Follow-ups
-
-1. **[Define metadata retention at projection boundaries](https://github.com/anesthetised/acplause/issues/266).** Review which MCP
-   metadata can safely follow transformed content under [extensibility][meta].
-   Cover nested metadata, annotations and redaction in projection and restart
-   tests. Before adding new transcript producers, specify how older readers
-   handle new kinds and preserve opaque wrapper fields.
 
 [titles]: https://github.com/agentclientprotocol/agent-client-protocol/blob/5ae7a2a51d74f0856c2d4264db21bd23ef3c93fd/docs/protocol/v2/session-titles.mdx
 [protocol]: https://github.com/agentclientprotocol/agent-client-protocol/tree/5ae7a2a51d74f0856c2d4264db21bd23ef3c93fd/docs/protocol/v2

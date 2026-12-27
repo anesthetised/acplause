@@ -20,17 +20,37 @@ func TestUnknownTranscriptKindSurvivesFailedResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	const row = `{"kind":"future_update","update":{"payload":{"value":9007199254740993}}}`
-	if _, err := db.Exec(`INSERT INTO transcript(session_id,seq,data) VALUES(?,0,?)`, sid, row); err != nil {
+	// A partial restore would repair the pending tool before encountering
+	// the unreadable entry. Neither row may change on a failed resume.
+	rows := []string{
+		`{"kind":"tool_call_update","update":{"toolCallId":"c","status":"pending"}}`,
+		`{"kind":"future_update","update":{"payload":{"value":9007199254740993}}}`,
+	}
+	if _, err := db.Exec(`UPDATE sessions SET state='running' WHERE id=?`, sid); err != nil {
 		t.Fatal(err)
+	}
+	for i, row := range rows {
+		if _, err := db.Exec(`INSERT INTO transcript(session_id,seq,data) VALUES(?,?,?)`, sid, i, row); err != nil {
+			t.Fatal(err)
+		}
 	}
 	b := start(t, llm, withDataDir(dir))
 	b.initialize()
-	b.fails("session/resume", map[string]any{"sessionId": sid, "cwd": cwd, "replayFrom": map[string]string{"type": "start"}}, -32602)
-	b.stop()
-	var got string
-	if err := db.QueryRow(`SELECT data FROM transcript WHERE session_id=? AND seq=0`, sid).Scan(&got); err != nil || got != row {
-		t.Fatalf("unrecognized transcript row changed: %q, %v", got, err)
+	failure := b.fails("session/resume", map[string]any{"sessionId": sid, "cwd": cwd, "replayFrom": map[string]string{"type": "start"}}, -32602)
+	if strings.Contains(failure.Message, "future_update") || !strings.Contains(failure.Message, "unknown stored update kind") {
+		t.Fatalf("unexpected resume diagnostic: %s", failure.Message)
+	}
+	// Check before stopping the process so shutdown cannot release the lease.
+	var state, owner string
+	var lease int64
+	if err := db.QueryRow(`SELECT state,owner,lease_until FROM sessions WHERE id=?`, sid).Scan(&state, &owner, &lease); err != nil || state != "running" || owner != "" || lease != 0 {
+		t.Fatalf("failed resume changed state or kept ownership: %q, %q, %d, %v", state, owner, lease, err)
+	}
+	for i, row := range rows {
+		var got string
+		if err := db.QueryRow(`SELECT data FROM transcript WHERE session_id=? AND seq=?`, sid, i).Scan(&got); err != nil || got != row {
+			t.Fatalf("transcript row %d changed: %q, %v", i, got, err)
+		}
 	}
 }
 

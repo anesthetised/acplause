@@ -34,7 +34,19 @@ func TestStoredUpdateExtensions(t *testing.T) {
 		`{"kind":"agent_thought","update":{"messageId":"t","content":[],"_meta":{"example.test/remove":null}}}`,
 		`{"kind":"terminal_update","update":{"terminalId":"t","output":{"data":"AA==","_meta":{"example.test/inner":"x"}},"exitStatus":{"exitCode":0,"future":null},"_meta":null,"size":{"cols":80,"rows":24}}}`,
 		`{"kind":"compaction_update","update":{"compactionId":"c","status":"completed","_meta":{"example.test/key":[1]},"future":true}}`,
-		`{"kind":"tool_call_update","update":{"toolCallId":"t","status":"completed","_meta":{"example.test/outer":9007199254740993},"locations":[{"path":"/tmp/path","extra":3,"_meta":null}],"content":[{"type":"content","content":{"type":"text","text":"ok","future":1},"_meta":{"example.test/key":2},"terminalId":false},{"type":"session","sessionId":"s","_meta":null},{"type":"_widget","content":false,"payload":1},{"type":"future","patch":42,"_meta":{}},{"type":"terminal","terminalId":"tt","changes":"opaque","_meta":{"example.test/k":0}},{"type":"diff","changes":[{"operation":"move","path":"/b","oldPath":"/a","_meta":{"key":1}}],"patch":{"format":"git_patch","text":"diff","_meta":null},"future":[]}]}}`,
+		`{"kind":"tool_call_update","update":{
+			"toolCallId":"t","status":"completed","_meta":{"example.test/outer":9007199254740993},
+			"locations":[{"path":"/tmp/path","extra":3,"_meta":null}],
+			"content":[
+				{"type":"content","content":{"type":"text","text":"ok","future":1},
+				 "_meta":{"example.test/key":2},"terminalId":false},
+				{"type":"session","sessionId":"s","_meta":null},
+				{"type":"_widget","content":false,"payload":1},
+				{"type":"future","patch":42,"_meta":{}},
+				{"type":"terminal","terminalId":"tt","changes":"opaque","_meta":{"example.test/k":0}},
+				{"type":"diff","changes":[{"operation":"move","path":"/b","oldPath":"/a","_meta":{"key":1}}],
+				 "patch":{"format":"git_patch","text":"diff","_meta":null},"future":[]}
+			]}}`,
 		`{"kind":"plan_update","update":{"plan":{"type":"items","planId":"p","entries":[]},"_meta":{"example.test/removed":true},"other":42},"planRemoved":true}`,
 	} {
 		u, err := decodeEntry([]byte(row))

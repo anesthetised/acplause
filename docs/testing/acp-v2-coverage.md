@@ -131,9 +131,11 @@ The last three markers belong to individual updates.
 | Assistant image/audio output | Deferred #155 | No assistant media producer. |
 | Unknown fields and `_meta` on prompt blocks | Covered on echo and replay | `e2e/prompt_content_test.go`, `e2e/opaque_content_test.go`, `internal/agent/prompt_images_test.go` |
 | Optional prompt fields and list recovery | Covered | `internal/acp/prompt_content_test.go`, `e2e/prompt_content_test.go`, [ADR 0047](../adr/0047-prompt-field-recovery.md) |
+| Unknown fields and `_meta` on stored ACP updates | Covered for known row kinds | `internal/agent/transcript_metadata_test.go`, `e2e/transcript_compat_test.go`, [ADR 0048](../adr/0048-replay-metadata.md) |
+| MCP result metadata | Covered for transformed content | Protocol metadata is omitted. Application JSON survives projection and restart. `internal/agent/mcp_test.go`, `e2e/mcp_images_test.go` |
 | Rejection of unadvertised prompt block types | Covered | Audio, custom and future types fail with `-32602` before insertion. `internal/acp/prompt_content_test.go`, `e2e/prompt_content_test.go` |
 | Tool content `content`, `diff`, `terminal` | Covered | `e2e/tools_test.go`, `e2e/edit_batch_test.go`, `e2e/terminal_test.go` |
-| Tool content `session` | Unsupported | No child session reference producer. |
+| Tool content `session` | Replay only | No child session reference producer. Stored references survive in `e2e/transcript_compat_test.go`. |
 
 ## Forms, permissions, configuration
 
@@ -266,7 +268,7 @@ configured values. Tests cover both setup methods and credential handling.
 
 ## Remaining blockers
 
-Keep #157 open for deferred features and [field audit follow-ups](acp-v2-field-audit.md#follow-ups).
+Keep #157 open for the deferred features above.
 The inventory records observed slices even where a broader issue remains
 open, including boolean speed selection (#143) and client-triggered config
 updates (#144). The media design in #150 precedes the remaining media
