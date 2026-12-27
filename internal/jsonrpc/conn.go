@@ -64,12 +64,13 @@ type Conn struct {
 
 	maxLine int // inbound line bound; a field so tests can shrink it
 
-	ordinary   outputQueue
-	cancels    outputQueue
-	order      chan *outputQueue // one queue pointer per admitted line, in wire order
-	quit       chan struct{}
-	writeErr   error // published by closing writerDone
-	writerDone chan struct{}
+	ordinary          outputQueue
+	permissionCancels outputQueue
+	formCancels       outputQueue
+	order             chan *outputQueue // one queue pointer per admitted line, in wire order
+	quit              chan struct{}
+	writeErr          error // published by closing writerDone
+	writerDone        chan struct{}
 
 	mu       sync.Mutex
 	inflight map[ID]*context.CancelFunc // deferred requests by id; the latest wins a duplicate
@@ -78,7 +79,7 @@ type Conn struct {
 }
 
 // A slot is acquired before admission and released when the writer takes the
-// line. For a permission cancellation it is reserved before the request, so
+// line. For a permission or form it is reserved before the request, so
 // the cancellation can always be enqueued even if stdout is blocked.
 type outputQueue struct {
 	lines chan outputFrame
@@ -99,8 +100,9 @@ func newOutputQueue(capacity int) outputQueue {
 }
 
 type pendingCall struct {
-	done       chan callResult
-	permission context.Context // non-nil while this call owns a cancellation slot
+	done    chan callResult
+	ctx     context.Context
+	cancels *outputQueue // owns one slot until completion or transfer to the writer
 }
 
 type callResult struct {
@@ -111,18 +113,19 @@ type callResult struct {
 // NewConn starts the writer for out; call Close to flush and stop it.
 func NewConn(in io.Reader, out io.Writer, log *slog.Logger) *Conn {
 	c := &Conn{
-		in:         in,
-		out:        out,
-		log:        log,
-		maxLine:    maxLine,
-		ordinary:   newOutputQueue(256),
-		cancels:    newOutputQueue(256),
-		quit:       make(chan struct{}),
-		writerDone: make(chan struct{}),
-		inflight:   make(map[ID]*context.CancelFunc),
-		calls:      make(map[ID]pendingCall),
+		in:                in,
+		out:               out,
+		log:               log,
+		maxLine:           maxLine,
+		ordinary:          newOutputQueue(256),
+		permissionCancels: newOutputQueue(256),
+		formCancels:       newOutputQueue(256),
+		quit:              make(chan struct{}),
+		writerDone:        make(chan struct{}),
+		inflight:          make(map[ID]*context.CancelFunc),
+		calls:             make(map[ID]pendingCall),
 	}
-	c.order = make(chan *outputQueue, cap(c.ordinary.lines)+cap(c.cancels.lines))
+	c.order = make(chan *outputQueue, cap(c.ordinary.lines)+cap(c.permissionCancels.lines)+cap(c.formCancels.lines))
 	go c.writeLoop()
 	return c
 }
@@ -136,33 +139,26 @@ func (c *Conn) Notify(method string, params any) error {
 // request. If ctx ends while awaiting the response, it queues $/cancel_request
 // before returning. Only call from a worker: responses arrive on the read loop.
 func (c *Conn) CallPermission(ctx context.Context, method string, params, result any) error {
-	return c.callPeer(ctx, method, params, result, true)
+	return c.callPeer(ctx, method, params, result, &c.permissionCancels)
 }
 
-// CallCancellable sends a request with best-effort cancellation, used for
-// forms. Both call methods abandon admission if ctx ends before enqueue.
+// CallCancellable gives forms the same cancellation guarantee as CallPermission
+// using independent capacity. Both calls abandon admission if ctx ends first.
 func (c *Conn) CallCancellable(ctx context.Context, method string, params, result any) error {
-	return c.callPeer(ctx, method, params, result, false)
+	return c.callPeer(ctx, method, params, result, &c.formCancels)
 }
 
-func (c *Conn) callPeer(ctx context.Context, method string, params, result any, reserve bool) error {
-	if reserve {
-		if err := c.acquireSlot(ctx, &c.cancels, nil); err != nil {
-			return err
-		}
+func (c *Conn) callPeer(ctx context.Context, method string, params, result any, cancels *outputQueue) error {
+	if err := c.acquireSlot(ctx, cancels, nil); err != nil {
+		return err
 	}
 	c.mu.Lock()
 	c.lastCall++
 	id := ID(strconv.FormatInt(c.lastCall, 10))
 	c.mu.Unlock()
-	call := pendingCall{done: make(chan callResult, 1)}
-	if reserve {
-		call.permission = ctx
-	}
+	call := pendingCall{done: make(chan callResult, 1), ctx: ctx, cancels: cancels}
 	if err := c.sendOrdinary(ctx, request{JSONRPC: Version, ID: id, Method: method, Params: params}, id, call); err != nil {
-		if reserve {
-			<-c.cancels.slots
-		}
+		<-cancels.slots
 		return err
 	}
 	var outcome callResult
@@ -189,25 +185,15 @@ func (c *Conn) callPeer(ctx context.Context, method string, params, result any, 
 	return nil
 }
 
-// cancelCallLocked transfers the permission reservation to the writer before
-// waking the worker. Forms can only enqueue when ordinary capacity is free.
+// cancelCallLocked transfers the call's reservation to the writer before
+// waking the worker, even when ordinary output is full.
 func (c *Conn) cancelCallLocked(id ID, call pendingCall, err error) {
 	delete(c.calls, id)
-	queue := &c.cancels
-	if call.permission == nil {
-		queue = &c.ordinary
-		select {
-		case queue.slots <- struct{}{}:
-		default:
-			call.done <- callResult{err: err}
-			return
-		}
-	}
 	// Locally generated numeric IDs and this fixed payload always marshal.
 	b, _ := Marshal(notification{JSONRPC: Version, Method: CancelRequestMethod, Params: struct {
 		RequestID ID `json:"requestId"`
 	}{id}})
-	c.enqueueLocked(queue, outputFrame{line: b})
+	c.enqueueLocked(call.cancels, outputFrame{line: b})
 	call.done <- callResult{err: err}
 }
 
@@ -229,16 +215,14 @@ func (c *Conn) deliver(msg *inbound) {
 	}
 }
 
-// completeLocked arbitrates delivery against the permission context even if
+// completeLocked arbitrates delivery against the call context even if
 // its worker has not run since the previous line cancelled the session.
 func (c *Conn) completeLocked(id ID, call pendingCall, msg *inbound) {
-	if call.permission != nil {
-		if err := call.permission.Err(); msg != nil && err != nil {
-			c.cancelCallLocked(id, call, err)
-			return
-		}
-		<-c.cancels.slots
+	if err := call.ctx.Err(); msg != nil && err != nil {
+		c.cancelCallLocked(id, call, err)
+		return
 	}
+	<-call.cancels.slots
 	delete(c.calls, id)
 	if msg == nil {
 		call.done <- callResult{err: ErrClosed}
@@ -604,7 +588,7 @@ func (c *Conn) sendFrame(ctx context.Context, frame outputFrame, id ID, call pen
 }
 
 // enqueueLocked is the single ordering point. The caller owns a slot in q,
-// and order has room for one pointer per slot across both physical FIFOs.
+// and order has room for one pointer per slot across all physical FIFOs.
 func (c *Conn) enqueueLocked(q *outputQueue, frame outputFrame) {
 	q.lines <- frame
 	c.order <- q

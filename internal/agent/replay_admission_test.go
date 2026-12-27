@@ -272,7 +272,7 @@ func TestPeerCallRechecksGateAtEnqueue(t *testing.T) {
 					defer cancel()
 					result := make(chan error, 1)
 					go func() { result <- call(ctx, method, p, &struct{}{}) }()
-					<-started // passed the optimistic check and claimed permission capacity
+					<-started // passed the optimistic check and claimed cancellation capacity
 					r := beginTestReplay(t, s)
 					close(release)
 					synctest.Wait()

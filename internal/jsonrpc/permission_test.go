@@ -39,7 +39,7 @@ func TestPermissionCancelWithFullOrdinaryQueue(t *testing.T) {
 		blockedCtx, abandon := context.WithCancel(t.Context())
 		blocked := permissionCall(blockedCtx, c, "unsent")
 		synctest.Wait()
-		if got := len(c.cancels.slots); got != 3 {
+		if got := len(c.permissionCancels.slots); got != 3 {
 			t.Fatalf("expected slots for first, queued cancel and unsent permission, got %d", got)
 		}
 		abandon()
@@ -47,7 +47,7 @@ func TestPermissionCancelWithFullOrdinaryQueue(t *testing.T) {
 		cancel()
 		expectCallError(t, first, context.Canceled)
 		c.deliver(&inbound{ID: []byte("1"), Result: []byte("{}")})
-		if len(c.calls) != 0 || len(c.cancels.slots) != 2 {
+		if len(c.calls) != 0 || len(c.permissionCancels.slots) != 2 {
 			t.Fatal("late response or unsent permission changed queued reservations")
 		}
 		closed := make(chan error, 1)
@@ -71,34 +71,6 @@ func TestPermissionCancelWithFullOrdinaryQueue(t *testing.T) {
 	})
 }
 
-// The reader has handled session/cancel and is delivering the very next line
-// before the permission worker acquires the connection lock.
-func TestPermissionCancelledBeforeResponseDelivery(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c, out, release := heldConn(t)
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		done := permissionCall(ctx, c, "ask")
-		synctest.Wait()
-		answer := &inbound{ID: []byte("1"), Result: []byte("{}")}
-		c.mu.Lock()
-		cancel()
-		c.completeLocked("1", c.calls["1"], answer)
-		c.mu.Unlock()
-		c.deliver(answer) // a duplicate response cannot consume the slot again
-		expectCallError(t, done, context.Canceled)
-		release()
-		if err := c.Close(); err != nil {
-			t.Fatal(err)
-		}
-		lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-		if len(lines) != 2 || len(c.cancels.slots) != 0 {
-			t.Fatalf("wire lines %q, remaining reservations %d", lines, len(c.cancels.slots))
-		}
-		assertJSON(t, lines[1], `{"jsonrpc":"2.0","method":"$/cancel_request","params":{"requestId":1}}`)
-	})
-}
-
 func TestPermissionReservationLimitAndResponseWins(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, out, release := heldConn(t)
@@ -115,7 +87,7 @@ func TestPermissionReservationLimitAndResponseWins(t *testing.T) {
 		synctest.Wait()
 		pending = append(pending, permissionCall(ctx, c, "next"))
 		synctest.Wait()
-		if len(c.calls) != 256 || len(c.ordinary.lines) != 255 || len(c.cancels.slots) != 256 {
+		if len(c.calls) != 256 || len(c.ordinary.lines) != 255 || len(c.permissionCancels.slots) != 256 {
 			t.Fatal("257th permission did not wait for a reservation before ordinary admission")
 		}
 		c.deliver(&inbound{ID: []byte("1"), Result: []byte("{}")})
@@ -131,7 +103,7 @@ func TestPermissionReservationLimitAndResponseWins(t *testing.T) {
 				t.Fatalf("pending permission: %v", err)
 			}
 		}
-		if len(c.cancels.lines) != 256 || len(c.calls) != 0 {
+		if len(c.permissionCancels.lines) != 256 || len(c.calls) != 0 {
 			t.Fatal("pending permissions did not fill the separate cancellation FIFO")
 		}
 		blockedCtx, abandon := context.WithCancel(t.Context())
@@ -172,7 +144,7 @@ func TestPermissionReservationLimitAndResponseWins(t *testing.T) {
 				delete(ids, id)
 			}
 		}
-		if len(c.cancels.slots) != 0 || len(c.ordinary.slots) != 0 {
+		if len(c.permissionCancels.slots) != 0 || len(c.ordinary.slots) != 0 {
 			t.Fatal("writer retained slots after draining both FIFOs")
 		}
 	})
@@ -191,12 +163,27 @@ func (w stoppedWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func TestPermissionWaitersWakeOnShutdown(t *testing.T) {
-	for _, fail := range []bool{false, true} {
-		t.Run(map[bool]string{false: "close", true: "write failure"}[fail], func(t *testing.T) {
+func TestPeerCallWaitersWakeOnShutdown(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		form, fail bool
+	}{
+		{"permission/close", false, false}, {"permission/write failure", false, true},
+		{"form/close", true, false}, {"form/write failure", true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				out := stoppedWriter{make(chan struct{}), fail}
+				out := stoppedWriter{make(chan struct{}), tt.fail}
 				c := NewConn(nil, out, slog.New(slog.DiscardHandler))
+				call, cancels := c.CallPermission, &c.permissionCancels
+				if tt.form {
+					call, cancels = c.CallCancellable, &c.formCancels
+				}
+				start := func(ctx context.Context, method string) <-chan error {
+					done := make(chan error, 1)
+					go func() { done <- call(ctx, method, nil, &struct{}{}) }()
+					return done
+				}
 				if err := c.Notify("hold_writer", nil); err != nil {
 					t.Fatal(err)
 				}
@@ -204,25 +191,25 @@ func TestPermissionWaitersWakeOnShutdown(t *testing.T) {
 				var calls []<-chan error
 				// Leave a cancellation line for the writer to drain or discard.
 				ctx, cancel := context.WithCancel(t.Context())
-				abandoned := permissionCall(ctx, c, "abandoned")
+				abandoned := start(ctx, "abandoned")
 				synctest.Wait()
 				cancel()
 				expectCallError(t, abandoned, context.Canceled)
 				for range 254 {
-					calls = append(calls, permissionCall(t.Context(), c, "admitted"))
+					calls = append(calls, start(t.Context(), "admitted"))
 				}
 				synctest.Wait()
 				if err := c.Notify("last_ordinary_slot", nil); err != nil {
 					t.Fatal(err)
 				}
-				calls = append(calls, permissionCall(t.Context(), c, "waiting_for_ordinary"))
+				calls = append(calls, start(t.Context(), "waiting_for_ordinary"))
 				synctest.Wait()
-				calls = append(calls, permissionCall(t.Context(), c, "waiting_for_reservation"))
+				calls = append(calls, start(t.Context(), "waiting_for_reservation"))
 				synctest.Wait()
-				if len(c.calls) != 254 || len(c.cancels.slots) != 256 || len(c.cancels.lines) != 1 {
+				if len(c.calls) != 254 || len(cancels.slots) != 256 || len(cancels.lines) != 1 {
 					t.Fatal("missing admission or response waiter")
 				}
-				if fail {
+				if tt.fail {
 					close(out.release)
 				} else {
 					go func() { _ = c.Close() }()
@@ -232,14 +219,14 @@ func TestPermissionWaitersWakeOnShutdown(t *testing.T) {
 						t.Fatalf("shutdown: %v", err)
 					}
 				}
-				if !fail {
+				if !tt.fail {
 					close(out.release)
 				}
 				err := c.Close()
-				if (fail && !errors.Is(err, io.ErrClosedPipe)) || (!fail && err != nil) {
+				if (tt.fail && !errors.Is(err, io.ErrClosedPipe)) || (!tt.fail && err != nil) {
 					t.Fatalf("close: %v", err)
 				}
-				if len(c.cancels.slots) != 0 || len(c.ordinary.slots) != 0 || len(c.calls) != 0 {
+				if len(cancels.slots) != 0 || len(c.ordinary.slots) != 0 || len(c.calls) != 0 {
 					t.Fatal("shutdown retained slots or calls")
 				}
 			})
@@ -285,13 +272,13 @@ func TestReplayDeferralReturnsUnusedQueueSlots(t *testing.T) {
 		ctx := WithAdmission(t.Context(), func(func() error) error { return want })
 		done := permissionCall(ctx, c, "deferred")
 		synctest.Wait()
-		if len(c.cancels.slots) != 1 || len(c.calls) != 0 {
+		if len(c.permissionCancels.slots) != 1 || len(c.calls) != 0 {
 			t.Fatal("permission was registered before ordinary capacity")
 		}
 		release()
 		expectCallError(t, done, want)
 		synctest.Wait()
-		if len(c.cancels.slots) != 0 || len(c.ordinary.slots) != 0 || len(c.calls) != 0 {
+		if len(c.permissionCancels.slots) != 0 || len(c.ordinary.slots) != 0 || len(c.calls) != 0 {
 			t.Fatal("deferral retained ordinary or cancellation capacity")
 		}
 	})

@@ -1,6 +1,7 @@
 # ADR 0034: Reserve wire cancellation for pending permission requests
 
 - Status: accepted
+- [ADR 0046](0046-form-request-cancellation.md) supersedes the form exception in decision 4 and extends the enqueue order to three queues.
 - Date: 2026-11-26
 - Issue: [#221](https://github.com/anesthetised/acplause/issues/221)
 - Supersedes decision 7 of [ADR 0003](0003-permissions.md).

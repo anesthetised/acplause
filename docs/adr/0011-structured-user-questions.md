@@ -1,6 +1,7 @@
 # ADR 0011: Ask structured questions through ACP form elicitation
 
 - Status: accepted; outbound cancellation and form elicitation implemented in #29/#30; actual T3 acceptance pending #38
+- [ADR 0046](0046-form-request-cancellation.md) extends decision 5 with reserved cancellation capacity for forms.
 - Date: 2026-10-19
 - Issues: [#29](https://github.com/anesthetised/acplause/issues/29), [#30](https://github.com/anesthetised/acplause/issues/30)
 - Scope change: No existing decision; outbound cancellation for questions is opt-in and preserves ADR 0003 permission behavior
