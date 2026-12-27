@@ -30,6 +30,10 @@ an unsupported transport or duplicate server names. For HTTP, the transport
 sets or omits its own headers regardless of casing in the supplied list.
 Other validated headers are forwarded. [ADR 0036](adr/0036-validate-mcp-transport-at-setup.md)
 
+Each argument in `args` must be a string. Every `env` and `headers` entry
+requires a name and a string value. An empty value is valid. Missing or
+`null` values fail setup with `-32602` before any peer connects.
+
 ## Credentials
 
 The client supplies any server credentials through the stdio `env` or HTTP

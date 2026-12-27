@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -13,6 +14,23 @@ import (
 type MCPVariable struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+}
+
+// UnmarshalJSON distinguishes a required string value (which may be empty)
+// from an absent or null value. Keep credentials out of validation errors.
+func (v *MCPVariable) UnmarshalJSON(data []byte) error {
+	var entry struct {
+		Name  string  `json:"name,case:strict"`
+		Value *string `json:"value,case:strict"`
+	}
+	if err := json.Unmarshal(data, &entry); err != nil {
+		return err
+	}
+	if entry.Value == nil {
+		return errors.New("MCP environment and header entries require a string value")
+	}
+	*v = MCPVariable{Name: entry.Name, Value: *entry.Value}
+	return nil
 }
 
 // MCPServer is a configured stdio or HTTP server. Unknown transport payloads
@@ -40,18 +58,26 @@ func (s *MCPServer) UnmarshalJSON(b []byte) error {
 	switch s.Type {
 	case "stdio":
 		var v struct {
-			Name, Command string
-			Args          []string
-			Env           []MCPVariable
+			Name    string        `json:"name,case:strict"`
+			Command string        `json:"command,case:strict"`
+			Args    []*string     `json:"args,case:strict"`
+			Env     []MCPVariable `json:"env,case:strict"`
 		}
 		if err := json.Unmarshal(b, &v); err != nil {
 			return err
 		}
-		s.Name, s.Command, s.Args, s.Env = v.Name, v.Command, v.Args, v.Env
+		s.Name, s.Command, s.Env = v.Name, v.Command, v.Env
+		for _, arg := range v.Args {
+			if arg == nil {
+				return errors.New("MCP command arguments must be strings")
+			}
+			s.Args = append(s.Args, *arg)
+		}
 	case "http":
 		var v struct {
-			Name, URL string
-			Headers   []MCPVariable
+			Name    string        `json:"name,case:strict"`
+			URL     string        `json:"url,case:strict"`
+			Headers []MCPVariable `json:"headers,case:strict"`
 		}
 		if err := json.Unmarshal(b, &v); err != nil {
 			return err

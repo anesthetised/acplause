@@ -110,6 +110,9 @@ func TestPermissionForCommands(t *testing.T) {
 		{"unknown outcome", func(*testing.T, *message) map[string]any {
 			return map[string]any{"outcome": map[string]any{"outcome": "_later"}}
 		}, false, "permission was not granted"},
+		{"mis-cased option", func(t *testing.T, req *message) map[string]any {
+			return map[string]any{"outcome": map[string]any{"outcome": "selected", "OptionId": optionOfKind(t, req, "allow_once")}}
+		}, false, "permission was not granted"},
 		{"unknown option", func(*testing.T, *message) map[string]any { return selected("_maybe") }, false, "permission was not granted"},
 	}
 	for _, tt := range tests {

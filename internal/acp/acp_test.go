@@ -95,6 +95,7 @@ func TestValidation(t *testing.T) {
 		{"prompt missing", `{"sessionId":"s"}`, &PromptRequest{}, "prompt is required"},
 		{"prompt untyped block", `{"sessionId":"s","prompt":[{"text":"x"}]}`, &PromptRequest{}, "content block type is required"},
 		{"resume empty cursor", `{"sessionId":"s","cwd":` + string(cwd) + `,"replayFrom":{}}`, &ResumeSessionRequest{}, "replayFrom.type is required"},
+		{"list empty path", `{"cwd":""}`, &ListSessionsRequest{}, "cwd is required"},
 		{"list null fields", `{"cwd":null,"cursor":null}`, &ListSessionsRequest{}, ""},
 		{"config missing value", `{"sessionId":"s","configId":"model","type":"id"}`, &SetConfigOptionRequest{}, "value is required"},
 		{"cancel no session", `{}`, &CancelSessionNotification{}, "sessionId is required"},
@@ -192,5 +193,31 @@ func TestPromptKeyExactCharacters(t *testing.T) {
 		if err != nil || string(req.IdempotencyKey) != want {
 			t.Errorf("%q: got %q, %v", raw, req.IdempotencyKey, err)
 		}
+	}
+}
+
+func TestSessionFieldNamesAreExact(t *testing.T) {
+	cwd, _ := json.Marshal(t.TempDir())
+	base := `{"cwd":` + string(cwd) + `,"sessionId":"s","SessionId":true,"Cwd":false,"McpServers":42,"AdditionalDirectories":42`
+	for _, req := range []any{&NewSessionRequest{}, &ResumeSessionRequest{}, &ListSessionsRequest{},
+		&CloseSessionRequest{}, &DeleteSessionRequest{}, &CancelSessionNotification{}, &PromptRequest{}, &SetConfigOptionRequest{}} {
+		params := base + `,"replayFrom":{"type":"start","Type":42},"ReplayFrom":42,"Cursor":false,
+			"prompt":[],"Prompt":true,"configId":"mode","ConfigId":true,"type":"id","Type":true,"value":"plan","Value":42}`
+		if err := jsonrpc.DecodeParams([]byte(params), req); err != nil {
+			t.Errorf("%T: %v", req, err)
+		}
+	}
+}
+
+func TestClientResponseFieldNamesAreExact(t *testing.T) {
+	var permission RequestPermissionResponse
+	if err := json.Unmarshal([]byte(`{"outcome":{"outcome":"selected","optionId":"no","OptionId":"yes","Outcome":"other"},"Outcome":false}`), &permission); err != nil ||
+		permission.Outcome.Outcome != "selected" || permission.Outcome.OptionID != "no" {
+		t.Errorf("permission: %+v, %v", permission, err)
+	}
+	var form ElicitationResponse
+	if err := json.Unmarshal([]byte(`{"action":"decline","Action":"accept","Content":{}}`), &form); err != nil ||
+		form.Action != "decline" || form.Content != nil {
+		t.Errorf("form: %+v, %v", form, err)
 	}
 }

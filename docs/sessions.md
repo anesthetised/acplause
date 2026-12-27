@@ -44,7 +44,11 @@ See [ADR 0033](adr/0033-prompt-idempotency-keys.md).
 ## List, resume, close and delete
 
 `session/list` includes stored sessions from every process using that data
-directory. `session/resume` restores their conversation history and settings.
+directory. Omit `cwd` or send `null` to list all workspaces. Supply an absolute
+path for an exact match. An empty string or a relative path returns `-32602`.
+ACP field names are case-sensitive. For example, `Cwd` has no effect on `cwd`.
+
+`session/resume` restores the conversation history and settings.
 When opening a session from disk, its usable saved model takes precedence over
 the [launcher default](configuration.md#default-model). A successful fallback
 saves the replacement on the session. A client can override either choice

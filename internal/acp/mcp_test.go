@@ -18,6 +18,11 @@ func TestMCPServerConfiguration(t *testing.T) {
 	}{
 		{"stdio", `[{"type":"stdio","name":"s","command":` + string(command) + `,"args":["a"],"env":[{"name":"TOKEN","value":"opaque"}]}]`, true},
 		{"http", `[{"type":"http","name":"s","url":"http://127.0.0.1/mcp","headers":[{"name":"Authorization","value":"Bearer opaque"}]}]`, true},
+		{"null arg", `[{"type":"stdio","name":"s","command":` + string(command) + `,"args":[null]}]`, false},
+		{"missing env value", `[{"type":"stdio","name":"s","command":` + string(command) + `,"env":[{"name":"K","Value":"unknown"}]}]`, false},
+		{"null header", `[{"type":"http","name":"s","url":"https://example.com","headers":[{"name":"X","value":null}]}]`, false},
+		{"empty strings", `[{"type":"stdio","Name":42,"name":"s","command":` + string(command) + `,"Command":false,"args":[""],"Args":false,"env":[{"name":"K","value":"","Value":false}]}]`, true},
+		{"default collections", `[{"type":"stdio","name":"s","command":` + string(command) + `,"args":null,"env":null},{"type":"http","name":"h","url":"https://example.com","URL":42,"headers":null}]`, true},
 		{"custom", `[{"type":"_custom","command":42,"env":false}]`, false},
 		{"future", `[{"type":"future","name":"s"}]`, false},
 		{"legacy SSE", `[{"type":"sse","name":"s","url":"https://example.com"}]`, false},
