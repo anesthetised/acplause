@@ -1,10 +1,10 @@
 # First-class ACP workflows in T3: runtime acceptance
 
-Status: **partially verified in actual T3 on 2026-10-19; `/compact` failure
-reproduced on 2026-10-21; acceptance remains open**.
-The `/compact` and tool-image display client gates failed; see
-[#70](https://github.com/anesthetised/acplause/issues/70) and
-[#71](https://github.com/anesthetised/acplause/issues/71). Keep
+Status on 2026-11-26 — **partially verified in T3 Code (Beta) 0.1.13 against
+ACP v2 beta.4. Acceptance remains open.**
+The `/compact` gate still fails. Tool-image display was blocked in this run
+and failed in the earlier run. See [#70](https://github.com/anesthetised/acplause/issues/70)
+and [#71](https://github.com/anesthetised/acplause/issues/71). Keep
 [#38](https://github.com/anesthetised/acplause/issues/38) and
 [#25](https://github.com/anesthetised/acplause/issues/25) open. Automated fixtures
 prove ACP behavior, not T3 rendering. Feature ordering is recorded in
@@ -38,6 +38,33 @@ returned the marker from its history without another tool call. The provider
 accepted the retained encrypted reasoning item on the first request after
 resume. SQLite still held the encrypted item, both tool calls, and their
 matching results.
+
+## Beta.4 smoke in T3 Code (Beta) 0.1.13 — 2026-11-26
+
+Tested acplause commit `6a22ba67050c6437b862473bacdfdd64dbef9d90`
+as a child ACP stdio provider in the native T3 client. The temporary launcher
+used an isolated SQLite directory and `ACPLAUSE_DEFAULT_MODEL=gpt-5.4-mini`
+with provider-default reasoning effort. It reused the configured backend.
+The wire observer recorded methods, request IDs, block types, update kinds and
+hashed session IDs. For the partial MCP case it added two local fixtures to
+the resume request while retaining the peer supplied by T3.
+
+| Workflow | Observed result |
+| --- | --- |
+| Fresh setup and model response | PASS. ACP v2 initialized and opened a session in the empty SQLite directory. The first prompt received the expected model reply without a preceding config setter. |
+| Cursor resume and metadata | PASS. A graceful process stop and follow-up caused T3 to resume the original session with a cursor. History was followed by `replay_complete`, `session_info_update`, idle state and resume success. The model recalled the synthetic marker from its first turn. |
+| Config notifications and Plan/Build | PASS. `config_option_update` preceded the setter response. T3 switched to Plan and ran a read-only listing, then switched to Build and ran the MCP fixture. |
+| Native form | PASS. T3 presented a choice and two required text fields, and the model received all three submitted answers. Stop dismissed a second form and the turn ended with `idle(cancelled)`. |
+| Plan replacement and removal | The native Tasks card showed the replacement list at 1/2. The agent saved the removal and sent `plan_removed` before `idle(cancelled)`. Replay sent the removal instead of an upsert for the removed plan. The old Tasks card remained visible in T3 after cancellation and after resume. |
+| Permission cancellation | Stop dismissed the native approval and the turn ended cancelled. T3 answered the request before sending `session/cancel`. In a separate deadline probe the agent sent `$/cancel_request` with the original permission ID. T3 left Approve visible. A late click sent a reply but did not run the cancelled command. |
+| Streaming command and Stop | PASS. The agent emitted 13 terminal output chunks before Stop. T3 retained the output through `SMOKE_TICK_13` and the agent finished with `idle(cancelled)`. |
+| Partial MCP resume | The resume succeeded with a deliberately unavailable executable and a working local MCP fixture. The fixture logged one invocation and the model returned its marker. The agent sent a warning after resume success. That warning was absent from the inspected T3 conversation. |
+| PNG paste and JPEG upload | The native composer rendered both attachments. The wire carried an image block for each. For the JPEG submitted without typed text, T3 also supplied a text block. Both prompts were rejected before insertion with `-32602`. The configured catalog listed no tool-capable model with declared image input, so vision delivery and tool-image rendering remain unverified for this run. |
+| `/compact` | FAIL. The agent advertised the command. T3 showed “No matching command” and then “This provider does not support /compact”. There was no corresponding `session/prompt`. [#70](https://github.com/anesthetised/acplause/issues/70) |
+
+The test restored the original executable setting, `acplause`, and stopped
+the isolated provider. T3 reported a probe failure on the restored executable
+after refreshing providers. The shell resolves that name to v0.202611.0.
 
 ## `/compact` retest: 2026-10-21
 
