@@ -135,6 +135,14 @@ results before a separate user message labeled as untrusted tool-image context.
 The model selected for that round must explicitly advertise image input;
 text-only or unknown models get omission markers, without a model switch.
 
+acplause builds new ACP content from the tool result. It drops MCP protocol
+`_meta`, annotations and image URIs. Resource links and embedded text keep
+their URIs. Application JSON in `structuredContent` keeps all keys, including
+`_meta`, within the output limits. Tools should never return credentials in
+text or application data. Those values can reach the model, the client and
+local history. [ADR 0048](adr/0048-replay-metadata.md) describes the rules
+for projection and replay.
+
 Tool images have the same per-image and per-result limits as prompt images:
 4 MiB and 16 million pixels per image, four images and 8 MiB decoded total per
 result. The 8 MiB MCP frame limit still applies before image validation.

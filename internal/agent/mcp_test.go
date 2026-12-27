@@ -163,3 +163,33 @@ func TestMCPProjectionDoesNotDuplicateStructuredJSON(t *testing.T) {
 		t.Fatal("human text hid structured data")
 	}
 }
+
+func TestMCPMetadataBoundary(t *testing.T) {
+	const application = `{"_meta":{"example.test/key":9007199254740993},"annotations":[null],"uri":"data:application-reference"}`
+	var r mcp.Result
+	if err := json.Unmarshal([]byte(`{"_meta":{"caller":"PRIVATE_result"},"content":[
+ {"type":"text","text":"readable","Text":"PRIVATE_case","annotations":{"_meta":{"k":"PRIVATE_annotation"}},"_meta":{"k":"PRIVATE_text"}},
+ {"type":"resource_link","name":"read","uri":"test:link","_meta":{"k":"PRIVATE_link"},"icons":[{"src":"test:PRIVATE_icon"}]},
+ {"type":"resource","resource":{"uri":"test:doc","text":"body","_meta":{"k":"PRIVATE_resource"}}},
+ {"type":"image","uri":"https://example.test/PRIVATE_uri","mimeType":"image/PRIVATE_type","data":"PRIVATE_pixels"},
+ {"type":"_PRIVATE_type","mimeType":"PRIVATE_mime","data":"PRIVATE_binary"}
+ ],"structuredContent":`+application+`,"StructuredContent":"PRIVATE_case"}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	out := projectMCPResult(r, true)
+	if out.Failed || !strings.Contains(out.Output, "readable\n[read](test:link)\n<resource uri=\"test:doc\">\nbody\n</resource>") {
+		t.Fatal("lost readable MCP result")
+	}
+	content, err := json.Marshal(out.Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{out.Output, string(out.RawOutput), string(content)} {
+		if strings.Contains(value, "PRIVATE_") || !strings.Contains(value, "9007199254740993") {
+			t.Fatal("protocol metadata escaped or application data was lost")
+		}
+	}
+	if !strings.Contains(out.Output, application) || !strings.Contains(string(out.RawOutput), application) {
+		t.Fatal("application JSON changed")
+	}
+}

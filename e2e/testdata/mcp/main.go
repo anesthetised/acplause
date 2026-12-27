@@ -93,7 +93,12 @@ func main() {
 				respond(req.ID, map[string]any{"content": []any{}, "structuredContent": map[string]string{"taskId": "task-opaque", "childThreadId": "thread-opaque", "secretRef": "secret-opaque"}}, nil)
 			default:
 				cwd, _ := os.Getwd()
-				respond(req.ID, map[string]any{"content": []any{}, "structuredContent": map[string]any{"arguments": p.Arguments, "cwd": cwd, "argv": os.Args[1:], "token": os.Getenv("FIXTURE_TOKEN"), "providerKey": os.Getenv("ACPLAUSE_API_KEY"), "label": os.Getenv("FIXTURE_LABEL")}}, nil)
+				// Verify the environment without returning credentials as tool output.
+				respond(req.ID, map[string]any{"content": []any{}, "structuredContent": map[string]any{
+					"arguments": p.Arguments, "cwd": cwd, "argv": os.Args[1:], "label": os.Getenv("FIXTURE_LABEL"),
+					"tokenConfigured":    os.Getenv("FIXTURE_TOKEN") == "configured-token",
+					"providerKeyPresent": os.Getenv("ACPLAUSE_API_KEY") != "",
+				}}, nil)
 			}
 		case "ping":
 			respond(req.ID, map[string]any{}, nil)

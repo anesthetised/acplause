@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -36,15 +37,23 @@ type Store interface {
 // interrupted is the result of tool calls a dead process left unfinished.
 const interrupted = "acplause exited before this tool call finished."
 
+// A stored removal keeps the legacy empty plan snapshot for older readers.
+// Additional fields describe the removal and stay outside that synthetic plan.
+type storedRemoval struct {
+	Plan  acp.PlanItems    `json:"plan"`
+	Extra *json.RawMessage `json:",embed"`
+}
+
 // entry is a transcript update as stored, with its kind.
 type entry struct {
-	Kind        string          `json:"kind"`
-	Update      json.RawMessage `json:"update"`
-	PlanRemoved bool            `json:"planRemoved,omitempty"`
+	Kind        string          `json:"kind,case:strict"`
+	Update      json.RawMessage `json:"update,case:strict"`
+	PlanRemoved bool            `json:"planRemoved,omitempty,case:strict"`
 }
 
 func encodeEntry(u acp.Update) ([]byte, error) {
 	var e entry
+	var body any = u
 	switch v := u.(type) {
 	case acp.UserMessage:
 		e.Kind = "user_message"
@@ -61,13 +70,16 @@ func encodeEntry(u acp.Update) ([]byte, error) {
 	case acp.PlanRemoved:
 		// Older agents can still read the row and replay an empty snapshot.
 		e.Kind, e.PlanRemoved = "plan_update", true
-		u = acp.PlanUpdate{Plan: acp.PlanItems{Type: "items", PlanID: v.PlanID, Entries: []acp.PlanEntry{}}}
+		body = storedRemoval{
+			Plan:  acp.PlanItems{Type: "items", PlanID: v.PlanID, Entries: []acp.PlanEntry{}},
+			Extra: v.Extra,
+		}
 	case acp.TerminalUpdate:
 		e.Kind = "terminal_update"
 	default:
 		return nil, fmt.Errorf("cannot store a %T", u)
 	}
-	raw, err := json.Marshal(u)
+	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
@@ -80,47 +92,60 @@ func decodeEntry(data []byte) (acp.Update, error) {
 	if err := json.Unmarshal(data, &e); err != nil {
 		return nil, err
 	}
-	var u acp.Update
-	var err error
+	// SessionNotification adds the discriminator from the stored kind. A
+	// second discriminator in the body could change the meaning on replay.
+	var tag struct {
+		SessionUpdate json.RawMessage `json:"sessionUpdate,case:strict"`
+		PlanID        json.RawMessage `json:"planId,case:strict"`
+	}
+	if err := json.Unmarshal(e.Update, &tag); err != nil {
+		return nil, err
+	}
+	if tag.SessionUpdate != nil {
+		return nil, errors.New("stored update contains a sessionUpdate discriminator")
+	}
 	switch e.Kind {
 	case "user_message":
-		var m acp.UserMessage
-		err = json.Unmarshal(e.Update, &m)
-		u = m
+		return decodeStored[acp.UserMessage](e.Update)
 	case "agent_message":
-		var m acp.AgentMessage
-		err = json.Unmarshal(e.Update, &m)
-		u = m
+		return decodeStored[acp.AgentMessage](e.Update)
 	case "agent_thought":
-		var m acp.AgentThought
-		err = json.Unmarshal(e.Update, &m)
-		u = m
+		return decodeStored[acp.AgentThought](e.Update)
 	case "compaction_update":
-		var m acp.CompactionUpdate
-		err = json.Unmarshal(e.Update, &m)
-		u = m
+		return decodeStored[acp.CompactionUpdate](e.Update)
 	case "tool_call_update":
-		var m acp.ToolCallUpdate
-		err = json.Unmarshal(e.Update, &m)
-		u = m
+		return decodeStored[acp.ToolCallUpdate](e.Update)
 	case "terminal_update":
-		var m acp.TerminalUpdate
-		err = json.Unmarshal(e.Update, &m)
-		u = m
+		return decodeStored[acp.TerminalUpdate](e.Update)
 	case "plan_update":
-		var m acp.PlanUpdate
-		err = json.Unmarshal(e.Update, &m)
-		u = m
-		if err == nil && e.PlanRemoved {
-			if m.Plan.PlanID == "" {
-				return nil, errors.New("stored plan removal is missing a plan ID")
-			}
-			u = acp.PlanRemoved{PlanID: m.Plan.PlanID}
+		if !e.PlanRemoved {
+			return decodeStored[acp.PlanUpdate](e.Update)
 		}
+		// The removal gets its planId from the legacy snapshot below.
+		if tag.PlanID != nil {
+			return nil, errors.New("stored plan removal contains a second plan ID")
+		}
+		snapshot, err := decodeStored[storedRemoval](e.Update)
+		if err != nil {
+			return nil, err
+		}
+		if snapshot.Plan.PlanID == "" {
+			return nil, errors.New("stored plan removal is missing a plan ID")
+		}
+		removal := acp.PlanRemoved{PlanID: snapshot.Plan.PlanID}
+		removal.Extra = snapshot.Extra
+		return removal, nil
 	default:
-		return nil, fmt.Errorf("unknown stored update %q", e.Kind)
+		return nil, errors.New("unknown stored update kind")
 	}
-	return u, err
+}
+
+// Exact names let a future property such as Status coexist with status
+// without changing how recovery interprets the call.
+func decodeStored[T any](data []byte) (T, error) {
+	var value T
+	err := jsonv2.Unmarshal(data, &value, json.DefaultOptionsV1(), jsonv2.MatchCaseInsensitiveNames(false))
+	return value, err
 }
 
 // record describes the session for the store. Requires s.mu.

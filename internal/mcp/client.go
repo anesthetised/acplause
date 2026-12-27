@@ -30,9 +30,9 @@ type Config struct {
 
 // Result preserves content until the agent chooses its model and ACP projections.
 type Result struct {
-	Content           []json.RawMessage `json:"content"`
-	StructuredContent json.RawMessage   `json:"structuredContent,omitempty"`
-	IsError           bool              `json:"isError,omitempty"`
+	Content           []json.RawMessage `json:"content,case:strict"`
+	StructuredContent json.RawMessage   `json:"structuredContent,omitempty,case:strict"`
+	IsError           bool              `json:"isError,omitempty,case:strict"`
 }
 
 type wire struct {
