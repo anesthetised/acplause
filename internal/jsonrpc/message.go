@@ -138,6 +138,15 @@ func ParseInteger(raw json.RawMessage, bitSize int) (int64, error) {
 	return strconv.ParseInt(string(integerKey(string(bytes.TrimSpace(raw)))), 10, bitSize)
 }
 
+// ParseUnsignedInteger accepts the same integral JSON spellings as ParseInteger
+// and checks the full unsigned range without a float64 conversion.
+func ParseUnsignedInteger(raw json.RawMessage, bitSize int) (uint64, error) {
+	if !json.Valid(raw) {
+		return 0, errors.New("expected an unsigned integer")
+	}
+	return strconv.ParseUint(string(integerKey(string(bytes.TrimSpace(raw)))), 10, bitSize)
+}
+
 // inbound is any message read from the peer.
 type inbound struct {
 	JSONRPC json.RawMessage `json:"jsonrpc"`

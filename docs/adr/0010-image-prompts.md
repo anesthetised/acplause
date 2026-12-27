@@ -1,6 +1,7 @@
 # ADR 0010: Accept user image prompts, including T3 clipboard attachments
 
 - Status: accepted; ACP prompt path implemented in #28, actual T3 smoke pending #38
+- [ADR 0047](0047-prompt-field-recovery.md) amends decision 4 for malformed optional fields on new submissions.
 - Date: 2026-10-19
 - Issues: [#28](https://github.com/anesthetised/acplause/issues/28)
 - Scope change: ADR 0001 text-only prompt scope for validated PNG/JPEG images
