@@ -34,6 +34,7 @@ func (PlanUpdate) sessionUpdate() string { return "plan_update" }
 // PlanRemoved clears the plan identified by PlanID.
 type PlanRemoved struct {
 	PlanID string `json:"planId"`
+	replayFields
 }
 
 func (PlanRemoved) sessionUpdate() string { return "plan_removed" }
@@ -57,12 +58,12 @@ func (u *PlanUpdate) UnmarshalJSON(data []byte) error {
 			Entries json.RawMessage `json:"entries"`
 		} `json:"plan"`
 	}
-	if err := json.Unmarshal(data, &fields); err != nil {
+	if err := unmarshalReplay(data, &fields); err != nil {
 		return err
 	}
 	plan := PlanItems{Type: fields.Plan.Type, PlanID: fields.Plan.PlanID}
 	if plan.Type == "items" && fields.Plan.Entries != nil {
-		if err := json.Unmarshal(fields.Plan.Entries, &plan.Entries); err != nil {
+		if err := unmarshalReplay(fields.Plan.Entries, &plan.Entries); err != nil {
 			return err
 		}
 	}

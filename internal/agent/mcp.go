@@ -98,8 +98,9 @@ func prepareMCP(t mcp.Tool, args string, vision bool) (*preparedTool, error) {
 	}}, nil
 }
 
-// projectMCPResult validates images at the presentation boundary. Transports
-// retain raw blocks; text and rawOutput receive descriptors, never image bytes.
+// projectMCPResult constructs new ACP blocks. Read only the fields needed
+// for each conversion. Protocol metadata stays with the original MCP block,
+// while structuredContent belongs to the application and remains opaque.
 func projectMCPResult(result mcp.Result, vision bool) toolOutput {
 	var text strings.Builder
 	var images []media.Image
@@ -112,8 +113,7 @@ func projectMCPResult(result mcp.Result, vision bool) toolOutput {
 	usable, unsupported := false, false
 	for _, raw := range result.Content {
 		var tag struct {
-			Type     string `json:"type"`
-			MIMEType string `json:"mimeType"`
+			Type string `json:"type,case:strict"`
 		}
 		if json.Unmarshal(raw, &tag) != nil {
 			return toolOutput{Output: "Error: invalid MCP content; the operation may have completed", Failed: true}
@@ -123,7 +123,8 @@ func projectMCPResult(result mcp.Result, vision bool) toolOutput {
 		case "image":
 			imageBlocks++
 			var v struct {
-				Data string `json:"data"`
+				Data     string `json:"data,case:strict"`
+				MIMEType string `json:"mimeType,case:strict"`
 			}
 			var img media.Image
 			var err error
@@ -134,8 +135,12 @@ func projectMCPResult(result mcp.Result, vision bool) toolOutput {
 				err = fmt.Errorf("image count exceeds the limit of %d", media.MaxImages)
 			case json.Unmarshal(raw, &v) != nil:
 				err = errors.New("invalid image data field")
+			case v.MIMEType != media.PNG && v.MIMEType != media.JPEG:
+				// A diagnostic quoting a server-supplied MIME value would
+				// copy it to both history and the model.
+				err = errors.New("unsupported image type")
 			default:
-				img, err = media.New(tag.MIMEType, v.Data)
+				img, err = media.New(v.MIMEType, v.Data)
 				if err == nil {
 					err = media.CheckSet(append(images, img))
 				}
@@ -151,7 +156,7 @@ func projectMCPResult(result mcp.Result, vision bool) toolOutput {
 			}
 		case "text":
 			var v struct {
-				Text string `json:"text"`
+				Text string `json:"text,case:strict"`
 			}
 			if json.Unmarshal(raw, &v) != nil {
 				return toolOutput{Output: "Error: invalid MCP text result", Failed: true}
@@ -166,7 +171,10 @@ func projectMCPResult(result mcp.Result, vision bool) toolOutput {
 				continue
 			}
 		case "resource_link":
-			var v struct{ URI, Name string }
+			var v struct {
+				URI  string `json:"uri,case:strict"`
+				Name string `json:"name,case:strict"`
+			}
 			if json.Unmarshal(raw, &v) != nil {
 				return toolOutput{Output: "Error: invalid MCP resource link", Failed: true}
 			}
@@ -175,10 +183,9 @@ func projectMCPResult(result mcp.Result, vision bool) toolOutput {
 		case "resource":
 			var v struct {
 				Resource struct {
-					URI      string
-					Text     *string
-					MIMEType string `json:"mimeType"`
-				}
+					URI  string  `json:"uri,case:strict"`
+					Text *string `json:"text,case:strict"`
+				} `json:"resource,case:strict"`
 			}
 			if json.Unmarshal(raw, &v) != nil {
 				return toolOutput{Output: "Error: invalid MCP resource", Failed: true}
@@ -190,8 +197,11 @@ func projectMCPResult(result mcp.Result, vision bool) toolOutput {
 				part = "[Unsupported MCP blob resource omitted]"
 				unsupported = true
 			}
+		case "audio":
+			part = "[Unsupported MCP audio omitted]"
+			unsupported = true
 		default:
-			part = fmt.Sprintf("[Unsupported MCP content %q (%s) omitted]", tag.Type, tag.MIMEType)
+			part = "[Unsupported MCP content omitted]"
 			unsupported = true
 		}
 		if text.Len() > 0 {

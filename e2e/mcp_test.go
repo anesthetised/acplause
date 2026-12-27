@@ -91,7 +91,10 @@ func TestMCPStdioRelay(t *testing.T) {
 	if !os.SameFile(actual, expected) {
 		t.Fatalf("MCP cwd %q differs from session cwd %q", structured.Cwd, cwd)
 	}
-	for _, want := range []string{`"schedule":{"type":"interval","everyMs":3600000}`, `9007199254740993`, `configured-token`, `fixture-argument`, `"providerKey":""`} {
+	if strings.Contains(text, "configured-token") {
+		t.Fatal("MCP configuration escaped into the model result")
+	}
+	for _, want := range []string{`"schedule":{"type":"interval","everyMs":3600000}`, `9007199254740993`, `"tokenConfigured":true`, `fixture-argument`, `"providerKeyPresent":false`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("result lacks %q: %s", want, text)
 		}

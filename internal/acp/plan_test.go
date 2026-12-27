@@ -21,6 +21,7 @@ func TestPlanNotification(t *testing.T) {
 func TestPlanUpdateRoundTrip(t *testing.T) {
 	for _, raw := range []string{
 		`{"plan":{"type":"items","planId":"empty","entries":[]}}`,
+		`{"plan":{"type":"items","planId":"exact","PlanID":false,"entries":[{"content":"x","Content":false,"status":"pending","priority":"low"}]}}`,
 		`{"plan":{"type":"items","planId":"p","entries":[{"content":"","priority":"_urgent","status":"paused","_meta":{"x":1},"future":true}],"_meta":null},"future":{}}`,
 		`{"plan":{"type":"_custom","planId":"p","entries":{"different":"shape"},"payload":[1,2]},"_meta":{"x":true}}`,
 		`{"plan":{"type":"future","planId":"p","entries":false}}`,

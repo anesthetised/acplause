@@ -57,18 +57,21 @@ func (ConfigOptionUpdate) sessionUpdate() string { return "config_option_update"
 type UserMessage struct {
 	MessageID string         `json:"messageId"`
 	Content   []ContentBlock `json:"content"`
+	replayFields
 }
 
 // AgentMessage creates or replaces an agent message.
 type AgentMessage struct {
 	MessageID string         `json:"messageId"`
 	Content   []ContentBlock `json:"content"`
+	replayFields
 }
 
 // AgentThought creates or replaces an agent reasoning message.
 type AgentThought struct {
 	MessageID string         `json:"messageId"`
 	Content   []ContentBlock `json:"content"`
+	replayFields
 }
 
 // AgentMessageChunk appends to an agent message.
@@ -151,6 +154,7 @@ type ToolCallUpdate struct {
 	Locations  []ToolCallLocation `json:"locations,omitempty"`
 	RawInput   json.RawMessage    `json:"rawInput,omitempty"`
 	RawOutput  json.RawMessage    `json:"rawOutput,omitempty"`
+	replayFields
 }
 
 // Merge applies patch on top of u, field by field.
@@ -188,6 +192,7 @@ type ToolCallContent struct {
 	Content    ContentBlock `json:"content,omitzero"`     // content
 	Changes    []DiffChange `json:"changes,omitempty"`    // diff; required, never empty
 	Patch      *DiffPatch   `json:"patch,omitempty"`      // diff
+	replayFields
 }
 
 // ToolText wraps text as tool call content.
@@ -210,6 +215,7 @@ type DiffChange struct {
 	Operation string `json:"operation"`
 	Path      string `json:"path"` // absolute
 	FileType  string `json:"fileType,omitempty"`
+	replayFields
 }
 
 // FileText is the DiffChange file type of text files.
@@ -219,6 +225,7 @@ const FileText = "text"
 type DiffPatch struct {
 	Format string `json:"format"`
 	Text   string `json:"text"`
+	replayFields
 }
 
 // PatchGit is git's --patch format with absolute paths and no a/ and b/
@@ -229,6 +236,7 @@ const PatchGit = "git_patch"
 type ToolCallLocation struct {
 	Path string  `json:"path"`
 	Line *uint32 `json:"line,omitempty"`
+	replayFields
 }
 
 // UsageUpdate reports context window usage and cumulative cost.
@@ -263,6 +271,7 @@ type CompactionUpdate struct {
 	Status       CompactionStatus `json:"status"`
 	Summary      []ContentBlock   `json:"summary,omitempty"`
 	Error        string           `json:"error,omitempty"`
+	replayFields
 }
 
 // SessionInfoUpdate patches session metadata. Only what acplause sets is

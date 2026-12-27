@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -166,4 +167,83 @@ func TestMCPImageOmission(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMCPMetadataPrivacyOnRestart(t *testing.T) {
+	t.Parallel()
+	dir, cwd := t.TempDir(), t.TempDir()
+	img := promptImage(t, "image/png")
+	img["uri"] = "https://example.test/PRIVATE_image"
+	img["annotations"] = map[string]any{"_meta": map[string]string{"trace": "PRIVATE_annotations"}}
+	img["_meta"] = map[string]any{"example.test/k": map[string]string{"nested": "PRIVATE_image_meta"}}
+	const application = `{"_meta":{"example.test/key":9007199254740993},"annotations":[null],"uri":"test:application"}`
+	cfg := mcpImageConfig(t, cwd, map[string]any{
+		"_meta": map[string]string{"k": "PRIVATE_result"},
+		"content": []any{
+			img,
+			json.RawMessage(`{"type":"text","text":"caption","_meta":{"k":"PRIVATE_text"}}`),
+			json.RawMessage(`{"type":"resource","resource":{"uri":"test:ref","text":"body","_meta":{"k":"PRIVATE_resource"}}}`),
+			json.RawMessage(`{"type":"image","data":"PRIVATE_invalid_bytes","mimeType":"image/PRIVATE_mime"}`),
+			json.RawMessage(`{"type":"_PRIVATE_kind","data":"PRIVATE_other"}`),
+		},
+		"structuredContent": json.RawMessage(application),
+	})
+	llm := newMockLLM(t, imageModelsJSON)
+	llm.enqueue(mcpCall(t, "alpha", "image", `{}`), reply("seen"), reply("resumed"))
+	a := start(t, llm, withDataDir(dir))
+	a.initialize()
+	sid := mcpSession(t, a, cwd, cfg)
+	checkPrivate := func(where string, data []byte) {
+		t.Helper()
+		if bytes.Contains(data, []byte("PRIVATE_")) || bytes.Contains(data, []byte("configured-token")) {
+			t.Fatalf("MCP protocol or configuration data escaped into %s", where)
+		}
+	}
+	checkUpdate := func(a *agent) {
+		t.Helper()
+		m := a.take(func(m *message) bool {
+			return m.Method == "session/update" && sessionOf(m) == sid && decodeUpdate(t, m).Status == "completed"
+		})
+		checkPrivate("ACP", m.Params)
+		assertMCPImage(t, decodeUpdate(t, m), img)
+		var p struct {
+			Update struct {
+				RawOutput struct{ StructuredContent json.RawMessage }
+			}
+		}
+		if err := json.Unmarshal(m.Params, &p); err != nil || string(p.Update.RawOutput.StructuredContent) != application {
+			t.Fatalf("application JSON changed in ACP: %v", err)
+		}
+		if bytes.Count(m.Params, []byte(img["data"].(string))) != 1 {
+			t.Fatal("ACP image bytes duplicated or missing")
+		}
+		a.untilIdle(sid)
+	}
+	a.accepted(a.prompt(sid, "image"))
+	checkUpdate(a)
+	a.stop()
+	b := start(t, llm, withDataDir(dir))
+	b.initialize()
+	b.ok("session/resume", map[string]any{"sessionId": sid, "cwd": cwd, "replayFrom": map[string]string{"type": "start"}}, nil)
+	checkUpdate(b)
+	b.accepted(b.prompt(sid, "continue"))
+	b.untilIdle(sid)
+	b.stop()
+	for _, i := range []int{1, 2} {
+		msgs := llm.request(i).Messages
+		raw, err := json.Marshal(msgs)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkPrivate("model history", raw)
+		if !strings.Contains(msgs[3]["content"].(string), application) {
+			t.Fatal("application JSON missing from tool result")
+		}
+	}
+	checkPrivate("stderr", []byte(a.stderr.String()+b.stderr.String()))
+	db, err := os.ReadFile(filepath.Join(dir, "acplause.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkPrivate("SQLite", db)
 }
