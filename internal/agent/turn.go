@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -71,8 +72,14 @@ func (s *Session) request() modelRound {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	req := llm.Request{Model: s.model, Messages: slices.Clone(s.history), Vision: s.catalog.vision(s.model)}
+	// The session keeps the selected mode for discovery, persistence and
+	// queued turns. Apply this turn's policy to the request copy only.
+	mode := cmp.Or(s.turnMode, s.mode)
+	if mode != s.mode {
+		req.Messages[0].Content = systemPrompt(s.cwd, s.dirs, s.instructions, mode)
+	}
 	for _, spec := range s.toolbox.Specs() {
-		if !allowsTool(s.mode, spec.Name) {
+		if !allowsTool(mode, spec.Name) {
 			continue
 		}
 		req.Tools = append(req.Tools, llm.FunctionTool(spec.Name, spec.Description, spec.Parameters))
@@ -89,13 +96,13 @@ func (s *Session) request() modelRound {
 	}
 	bindings := map[string]mcp.Tool{}
 	for _, t := range s.mcp.Snapshot() {
-		if s.mode == modePlan {
+		if mode == modePlan {
 			continue
 		}
 		bindings[t.Name] = t
 		req.Tools = append(req.Tools, llm.FunctionTool(t.Name, t.Description, t.InputSchema))
 	}
-	return modelRound{Request: req, bindings: bindings, mode: s.mode}
+	return modelRound{Request: req, bindings: bindings, mode: mode}
 }
 
 // toolOutcome keeps completion unpublished until the worker commits its model

@@ -329,7 +329,7 @@ func (a *Agent) newSession(ctx context.Context, req acp.NewSessionRequest) (any,
 			return
 		}
 		choice := c.initialSelection(a.savedSelection(ctx), a.cfg.DefaultModel)
-		cfg, err := opts.apply(c, sessionConfig{modelSelection: choice, mode: modeBuild}, false)
+		cfg, err := opts.apply(c, sessionConfig{modelSelection: choice, mode: modeBuild})
 		if ctx.Err() != nil || a.ctx.Err() != nil {
 			reply.Reject(acp.ErrRequestCancelled())
 			return
@@ -574,9 +574,9 @@ func (a *Agent) resume(ctx context.Context, req acp.ResumeSessionRequest, op *se
 	if !restored {
 		if len(opts.entries) > 0 {
 			s.mu.Lock()
-			current, busy := s.sessionConfig, s.busyLocked()
+			current := s.sessionConfig
 			s.mu.Unlock()
-			cfg, err := opts.apply(s.catalog, current, busy)
+			cfg, err := opts.apply(s.catalog, current)
 			if err != nil {
 				return err
 			}
@@ -678,7 +678,7 @@ func (a *Agent) open(ctx context.Context, id, cwd string, dirs []string, opts *s
 		return nil, false, err
 	}
 	choice := c.initialSelection(modelSelection{l.Model, l.Effort}, a.cfg.DefaultModel)
-	cfg, err := opts.apply(c, sessionConfig{modelSelection: choice, mode: cmp.Or(l.Mode, modeBuild)}, false)
+	cfg, err := opts.apply(c, sessionConfig{modelSelection: choice, mode: cmp.Or(l.Mode, modeBuild)})
 	if err != nil {
 		a.releaseID(id)
 		return nil, false, err
@@ -879,11 +879,6 @@ func (a *Agent) setConfigOption(ctx context.Context, req acp.SetConfigOptionRequ
 	lost := previous == nil && (state == activationLost || a.lost[req.SessionID])
 	writing := state == activationWriting
 	staged := writing || (previous != nil && previous.staged)
-	barrier := previous
-	if barrier != nil && barrier.config {
-		barrier = barrier.modeBarrier
-	}
-	setupPending := state == activationActive && barrier.pending()
 	a.mu.Unlock()
 	reply := jsonrpc.NewReply(ctx)
 	if state != activationActive && !writing {
@@ -893,7 +888,7 @@ func (a *Agent) setConfigOption(ctx context.Context, req acp.SetConfigOptionRequ
 		return a.rejectLater(reply, acp.ErrSessionNotFound(req.SessionID))
 	}
 	op := a.reserveOperation(ctx, req.SessionID, false, false)
-	op.staged, op.config, op.modeBarrier = staged, true, barrier
+	op.staged, op.config = staged, true
 	op.reply = reply
 	op.owed = a.deps.replays.owe(req.SessionID)
 	var selection *modelSelection
@@ -910,7 +905,7 @@ func (a *Agent) setConfigOption(ctx context.Context, req acp.SetConfigOptionRequ
 		if err := a.checkGeneration(s); err != nil {
 			return err
 		}
-		snapshot, err := s.setConfigOption(ctx, req.ConfigID, req.Type, req.Value, setupPending)
+		snapshot, err := s.setConfigOption(ctx, req.ConfigID, req.Type, req.Value)
 		if err != nil {
 			return err
 		}

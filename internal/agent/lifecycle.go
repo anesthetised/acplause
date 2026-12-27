@@ -25,10 +25,6 @@ type sessionOperation struct {
 	terminal bool
 	closing  bool  // close owns its reply until all terminal cleanup has finished
 	err      error // published by closing done
-
-	// Setters inherit the nearest preceding non-setter operation so other
-	// setters alone do not make a mode change busy.
-	modeBarrier *sessionOperation
 }
 
 func (op *sessionOperation) pending() bool {

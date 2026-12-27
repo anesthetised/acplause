@@ -86,14 +86,18 @@ restores the usual tools and client-owned approval policy. Mode survives
 resume and restarts for that session; new sessions default to Build,
 independently of remembered model and reasoning preferences.
 
-A busy session ignores an initial mode change during resume. A later mode
-change through `session/set_config_option` requires an idle session with no
-queued prompts or pending setup. While work, permissions or resume/setup are pending, a different mode
-is rejected with `-32602`: cancel or wait for completion, then retry. The
-idle update ends the turn: the mode can change while its final save finishes.
-Selecting the current mode is idempotent. Plan is an agent tool policy, not an OS
-sandbox: configured MCP servers can remain connected and setup/discovery
-still runs. See [ADR 0013](adr/0013-plan-build-mode.md).
+You can switch modes at any time, including through the initial settings
+on `session/resume`. The client sees the selection immediately. Each turn
+uses the mode selected when its prompt is inserted, so the new mode applies
+to the next turn even if its prompt is already queued.
+
+**Switching to Plan leaves the current Build turn running.** It can still
+ask for permission and execute approved tools. Cancel the turn to stop it.
+Switching to Build keeps the current Plan turn read-only until it ends.
+Plan restricts the agent's tool use. Configured MCP servers can stay
+connected, and setup and discovery still run. OS-level isolation requires
+a separate sandbox.
+See [ADR 0013](adr/0013-plan-build-mode.md) and [ADR 0044](adr/0044-turn-execution-mode.md).
 
 ## Embedded resources
 

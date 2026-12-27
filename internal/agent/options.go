@@ -142,9 +142,9 @@ func (a *Agent) setupOptions(entries []acp.InitialSessionConfigOption, done <-ch
 // apply runs before replay. Invalid wire values were rejected at decode time.
 // An unavailable option is ignored at its position, even if a later entry
 // would make it available.
-func (o *setupOptions) apply(c *catalog, cfg sessionConfig, busy bool) (sessionConfig, error) {
+func (o *setupOptions) apply(c *catalog, cfg sessionConfig) (sessionConfig, error) {
 	for _, e := range o.entries {
-		if err := cfg.set(c, e.ConfigID, e.Type, e.Value, busy); err == nil && (e.ConfigID == configModel || e.ConfigID == configEffort) {
+		if err := cfg.set(c, e.ConfigID, e.Type, e.Value); err == nil && (e.ConfigID == configModel || e.ConfigID == configEffort) {
 			o.accepted = cfg.modelSelection
 		}
 	}

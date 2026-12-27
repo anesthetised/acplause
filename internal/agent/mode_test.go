@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/anesthetised/acplause/internal/acp"
-	"github.com/anesthetised/acplause/internal/jsonrpc"
 	"github.com/anesthetised/acplause/internal/llm"
 	"github.com/anesthetised/acplause/internal/mcp"
 	"github.com/anesthetised/acplause/internal/store"
@@ -76,29 +75,69 @@ func TestModeToolsAndRoundAdmission(t *testing.T) {
 	}
 }
 
-func TestModeBusyAdmissionAndIdempotence(t *testing.T) {
-	for _, busy := range []string{"claimed turn", "queue", "state", "setup"} {
-		t.Run(busy, func(t *testing.T) {
-			s, _ := testSession(t, nil)
-			setupPending := busy == "setup"
-			switch busy {
-			case "claimed turn":
-				s.claimed = true
-			case "queue":
-				s.queue = []*submission{{}}
-			case "state":
-				s.state.State = acp.StateRequiresAction
+func TestTurnModeSurvivesConfigurationChanges(t *testing.T) {
+	for _, method := range []string{acp.MethodSessionSetConfig, acp.MethodSessionResume} {
+		t.Run(method, func(t *testing.T) {
+			started, release, second := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			model := make(scriptedModel, 2)
+			model <- func(ctx context.Context, _ llm.Request, _ func(llm.Delta)) (*llm.Completion, error) {
+				close(started)
+				select {
+				case <-release:
+					return &llm.Completion{ToolCalls: []llm.ToolCall{{ID: "list", Function: llm.FunctionCall{Name: "list_dir", Arguments: `{}`}}}}, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
 			}
-			defer func() { s.claimed = false; s.queue = nil }()
-			_, err := s.setConfigOption(context.Background(), configMode, acp.ConfigValueID, jsonString(modePlan), setupPending)
-			if err == nil || jsonrpc.AsError(err).Code != -32602 || !strings.Contains(err.Error(), "retry") {
-				t.Fatalf("busy mode accepted: %v", err)
+			var active llm.Request
+			model <- func(ctx context.Context, req llm.Request, _ func(llm.Delta)) (*llm.Completion, error) {
+				active = req
+				close(second)
+				<-ctx.Done()
+				return nil, ctx.Err()
 			}
-			if s.mode != "build" {
-				t.Fatal("busy change mutated mode")
+			c := startAgent(t, t.TempDir(), model, nil)
+			c.initialize()
+			cwd, extra := t.TempDir(), t.TempDir()
+			sid := c.newSession(cwd)
+			s, err := c.agent.session(sid)
+			if err != nil {
+				t.Fatal(err)
 			}
-			if _, err := s.setConfigOption(context.Background(), configMode, acp.ConfigValueID, jsonString(modeBuild), setupPending); err != nil {
-				t.Fatalf("same mode refused: %v", err)
+			if r := c.await(c.prompt(sid, "start in Build")); r.Error != nil {
+				t.Fatal(r.Error)
+			}
+			issue50Wait(t, started)
+			entry := map[string]string{"configId": configMode, "type": acp.ConfigValueID, "value": modePlan}
+			var result acp.SetConfigOptionResponse
+			if method == acp.MethodSessionResume {
+				c.ok(method, map[string]any{"sessionId": sid, "cwd": cwd,
+					"additionalDirectories": []string{extra}, "configOptions": []any{entry}}, &result)
+			} else {
+				entry["sessionId"] = sid
+				c.ok(method, entry, &result)
+			}
+			if len(result.ConfigOptions) != 2 || result.ConfigOptions[1].CurrentValue != modePlan {
+				t.Fatalf("new selection: %+v", result)
+			}
+			// A root or instruction refresh can rebuild the system prompt
+			// while a turn is still using its original tool policy.
+			writeInstructions(t, cwd, "Updated instructions.")
+			close(release)
+			issue50Wait(t, second)
+			text := active.Messages[0].Content
+			if !slices.ContainsFunc(active.Tools, func(tool llm.Tool) bool { return tool.Function.Name == "write_file" }) ||
+				strings.Contains(text, "Plan mode") || !strings.Contains(text, "Updated instructions.") ||
+				(method == acp.MethodSessionResume && !strings.Contains(text, extra)) {
+				t.Fatalf("Build tools or instructions lost after mode change: %q", text)
+			}
+			c.notify(acp.MethodSessionCancel, map[string]string{"sessionId": sid})
+			updates := c.untilIdle(sid)
+			if lastIdle(updates).Update.StopReason != string(acp.StopCancelled) || hasKind(updates, "config_option_update") != (method == acp.MethodSessionSetConfig) {
+				t.Fatalf("configuration and cancellation: %+v", updates)
+			}
+			if next := s.request(); next.mode != modePlan || !strings.Contains(next.Messages[0].Content, "Plan mode") {
+				t.Fatal("cancellation lost the selected mode")
 			}
 		})
 	}
@@ -151,11 +190,11 @@ func TestModeAdmissionWaitsWithoutTheAgentLock(t *testing.T) {
 	op := a.operations[s.id]
 	a.mu.Unlock()
 	if op == nil {
-		t.Fatal("mode setter settled before it could check foreground state")
+		t.Fatal("mode setter settled before it could take the session lock")
 	}
 	unblock()
 	issue50Wait(t, op.done)
-	if op.err == nil || !strings.Contains(op.err.Error(), "busy") {
+	if op.err != nil {
 		t.Fatalf("mode change during a turn: %v", op.err)
 	}
 }
@@ -204,7 +243,7 @@ func (s modeSetupStore) Acquire(ctx context.Context, id string) (*store.Loaded, 
 	}
 }
 
-func TestModeConfigOverWireFencesSetupAndPreservesPreferences(t *testing.T) {
+func TestModeConfigOverWireOrdersSetupAndPreservesPreferences(t *testing.T) {
 	release := make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
@@ -265,7 +304,7 @@ func TestModeConfigOverWireFencesSetupAndPreservesPreferences(t *testing.T) {
 
 	resume := c.send(acp.MethodSessionResume, map[string]any{"sessionId": sid, "cwd": cwd})
 	change := c.send(acp.MethodSessionSetConfig, set("build"))
-	same := c.send(acp.MethodSessionSetConfig, set("plan"))
+	restore := c.send(acp.MethodSessionSetConfig, set("plan"))
 	prompt := c.send(acp.MethodSessionPrompt, map[string]any{"sessionId": sid, "prompt": []acp.ContentBlock{acp.Text("after setup")}})
 	later := c.send(acp.MethodSessionSetConfig, set("build"))
 	c.notify(acp.MethodSessionCancel, map[string]any{"sessionId": sid})
@@ -274,13 +313,13 @@ func TestModeConfigOverWireFencesSetupAndPreservesPreferences(t *testing.T) {
 	if r := c.await(resume); r.Error != nil {
 		t.Fatal(r.Error)
 	}
-	for _, pending := range []<-chan rpcResponse{change, later} {
-		if r := c.await(pending); r.Error == nil || r.Error.Code != -32602 {
-			t.Fatalf("busy mode: %+v", r)
+	for i, pending := range []<-chan rpcResponse{change, restore, later} {
+		r := c.await(pending)
+		want := []string{modeBuild, modePlan, modeBuild}[i]
+		var result acp.SetConfigOptionResponse
+		if r.Error != nil || json.Unmarshal(r.Result, &result) != nil || len(result.ConfigOptions) != 2 || result.ConfigOptions[1].CurrentValue != want {
+			t.Fatalf("mode after setup: want %s, got %s, %v", want, r.Result, r.Error)
 		}
-	}
-	if r := c.await(same); r.Error != nil {
-		t.Fatalf("same mode refused: %v", r.Error)
 	}
 	if r := c.await(prompt); r.Error == nil || r.Error.Code != -32800 {
 		t.Fatalf("queued prompt: %+v", r)

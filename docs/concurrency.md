@@ -227,6 +227,14 @@ original snapshot and uses the usual warning before cancelled idle.
 Ownership loss follows the existing retirement and final-update rules.
 [ADR 0041](adr/0041-remove-explicitly-cancelled-plans.md)
 
+After `claimTurn` succeeds, `Session.insert` copies the selected mode into
+`turnMode` under `Session.mu` before acknowledging the prompt. A waiting
+prompt has no mode snapshot yet. Setters and live resumes can change the
+selection during a turn. `Session.request` uses the captured mode for the
+system prompt, tool list and execution policy of each round. The worker
+clears it under the same lock as the final idle update. Only the selected
+mode is saved. [ADR 0044](adr/0044-turn-execution-mode.md)
+
 The reader groups attempts with the same session and key before reserving
 setup work or submitting to a live session. Each group occupies one queue
 position. Cancelling any member signals the insertion context. Only the
@@ -293,8 +301,8 @@ pending resume publishes afterwards.
   Only an accepted choice from successful setup supplies a value.
 - **Set config option.** The reader reserves ordering and an output obligation.
   The worker waits for preceding operations, then mutates and captures the
-  complete snapshot under `Session.mu`. A mode change still checks the
-  preceding setup at receipt and the foreground queue and state at mutation.
+  complete snapshot under `Session.mu`. A mode change updates the selection
+  for future turns while the active turn keeps its execution mode.
   The worker waits for capacity without session locks and queues the optional
   notification and successful response in one writer item. Wire admission
   releases the obligation under `replayStreams.mu`.

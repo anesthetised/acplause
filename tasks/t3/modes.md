@@ -4,6 +4,7 @@ Status: implemented for #33/#34 with automated coverage; real-T3 gate (#38) pend
 Baseline: acplause `d9c99f1`, 2026-10-19.
 Tracker: [#25](https://github.com/anesthetised/acplause/issues/25); task checkboxes live in GitHub Issues.
 Contract: [ADR 0013](../../docs/adr/0013-plan-build-mode.md).
+[ADR 0044](../../docs/adr/0044-turn-execution-mode.md) supersedes the idle-only switching rule and retry guidance below.
 Read the [roadmap](../plan.md) for ordering and shared acceptance gates.
 
 ## Execution rules
