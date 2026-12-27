@@ -3,43 +3,57 @@
 This matrix tracks [#157](https://github.com/anesthetised/acplause/issues/157)
 against the ACP [schema](../../testdata/schema/v2/schema.json) from
 [2.0.0-beta.9](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v2.0.0-beta.9)
-at commit `5ae7a2a5`. See the [schema pin](../../testdata/schema/v2/VERSION)
-and the historical beta.4 audit below.
-The [T3 smoke record](t3-first-class-smoke.md) tracks actual client rendering.
+at commit [`5ae7a2a5`](https://github.com/agentclientprotocol/agent-client-protocol/tree/5ae7a2a51d74f0856c2d4264db21bd23ef3c93fd).
+See the [schema pin](../../testdata/schema/v2/VERSION)
+and the [beta.9 field audit](acp-v2-field-audit.md) for optional fields,
+forward compatibility, replay and cancellation. The [T3 smoke record](t3-first-class-smoke.md)
+tracks actual client rendering separately.
 
-The e2e harness (`e2e/`) validates each complete stdout line against the
-pinned root schema, then checks the response, error or method parameters
-against their specific definitions. The test references point to relevant
-files. The matrix was first compiled on 2026-10-22 from the schema's
-`x-method` values, `SessionUpdate` variants and the Go types in `internal/acp`.
+[The inventory test](../../internal/acp/coverage_matrix_test.go) runs under
+`just check` in CI. It checks one row per distinct `x-method` and its direction,
+named `SessionUpdate` discriminator and capability property other than `_meta`.
+It also checks the schema pin and local evidence paths in both documents.
+Run it alone with `go test ./internal/acp -run '^TestCoverageMatrix$'`.
+Behavior still needs focused tests. The [e2e validator](../../e2e/schema_test.go) checks each complete
+stdout line against the pinned root schema and the specific response, error
+or method parameter definition.
 
-Legend: **Covered** = implemented and tested; **Deferred #N** = not
-implemented, parked by the maintainer (needs a design decision first);
-**Excluded** = out of scope by ADR.
+**Covered** means implemented and tested within the stated scope.
+**Partial** marks an implementation gap. **Deferred** identifies a tracked
+feature. **Unsupported** means no handler,
+producer or capability today. **Excluded** refers to [ADR 0023](../adr/0023-external-credential-management.md).
+The [historical beta.4 audit](#beta4-audit) records earlier decisions.
 
 ## Methods
 
 | Method | Direction | Status | Evidence |
 | --- | --- | --- | --- |
-| `initialize` | client→agent | Covered | `e2e/protocol_test.go`, `internal/acp/acp_test.go` |
+| `initialize` | client→agent | Covered | `e2e/protocol_test.go`, `internal/agent/methods_test.go` |
 | `session/options` | client→agent | Covered | Read-only discovery and initial values on new and resumed sessions ([e2e](../../e2e/session_options_test.go), [handlers](../../internal/agent/options_test.go), ADR 0043). |
 | `session/new` | client→agent | Covered | `e2e/sessions_test.go`, `internal/agent/methods_test.go` |
 | `session/prompt` | client→agent | Covered | `e2e/lifecycle_test.go`, `e2e/prompt_images_test.go`, `e2e/prompt_retries_test.go` |
 | `session/cancel` | client→agent | Covered | `e2e/lifecycle_test.go`, `internal/agent/queue_test.go` |
-| `session/list` | client→agent | Covered | `e2e/store_test.go` |
+| `session/list` | client→agent | Covered | `e2e/sessions_test.go`, `e2e/store_test.go` |
 | `session/resume` | client→agent | Covered | `e2e/replay_unix_test.go`, `internal/agent/resume_setup_test.go` |
 | `session/close` | client→agent | Covered | `e2e/sessions_test.go`, `e2e/store_retake_test.go` |
 | `session/delete` | client→agent | Covered | `e2e/delete_test.go` |
 | `session/set_title` | client→agent | Covered | `e2e/session_title_test.go`, `internal/agent/title_test.go`, [ADR 0045](../adr/0045-session-titles.md). |
-| `session/set_config_option` | client→agent | [Covered](#mode-changes-during-foreground-work) | `e2e/selection_test.go`, `e2e/mode_test.go`, `e2e/speed_test.go` |
-| `session/update` | agent→client | Covered (see variants) | `e2e/` replay and lifecycle tests |
-| `session/request_permission` | agent→client | Covered | `e2e/permission_test.go`, `e2e/remembered_permission_test.go`; all four option kinds for `bash` (ADR 0029), once-only elsewhere |
-| `elicitation/create` | agent→client | Covered for tool-call scope | `e2e/elicitation_test.go`, `e2e/form_constraints_test.go`; session/request scope Deferred #139 |
+| `tool_call/cancel` | client→agent | Unsupported | No per-call cancel capability in `internal/acp/update.go`. Unhandled requests return `-32601` after initialization. |
+| `terminal/cancel` | client→agent | Unsupported | No per-terminal cancel capability in `internal/acp/terminal.go`. The same unknown-method rule applies. |
+| `session/set_config_option` | client→agent | Covered | [Mode changes](#mode-changes-during-foreground-work), `e2e/selection_test.go`, `e2e/mode_test.go`, `e2e/speed_test.go` |
+| `session/update` | agent→client | Covered (see variants) | `e2e/replay_test.go`, `e2e/lifecycle_test.go` |
+| `session/request_permission` | agent→client | Covered | `e2e/permission_test.go`, `e2e/remembered_permission_test.go`. All four option kinds for the native shell (ADRs 0029 and 0030), once-only elsewhere |
+| `elicitation/create` | agent→client | Covered for forms in session scope with `toolCallId` | `e2e/elicitation_test.go`, `e2e/form_constraints_test.go`. Other scopes deferred in #139. See the [cancellation gap](acp-v2-field-audit.md#follow-ups). |
 | `elicitation/complete` | agent→client | Deferred #140 | no non-auth producer |
-| `$/cancel_request` | both | Covered | `internal/jsonrpc/cancellable_test.go`, `internal/jsonrpc/permission_test.go`, `internal/jsonrpc/conn_test.go` |
-| `auth/login`, `auth/logout`, `auth/status` | client→agent | Excluded | ADR 0023 |
+| `$/cancel_request` | both | Partial, [#264](https://github.com/anesthetised/acplause/issues/264) | `internal/jsonrpc/cancellable_test.go`, `internal/jsonrpc/permission_test.go`, `internal/jsonrpc/conn_test.go`. [Full queues can drop form cancellation](acp-v2-field-audit.md#follow-ups). |
+| `auth/login` | client→agent | Excluded | ADR 0023 |
+| `auth/logout` | client→agent | Excluded | ADR 0023 |
+| `auth/status` | client→agent | Excluded | ADR 0023 |
 | `auth/status_update` | agent→client | Excluded | ADR 0023 |
-| [JSON-RPC batch rejection][beta-batches] | inbound | Covered | `internal/jsonrpc/conn_test.go`, `e2e/protocol_test.go`, `e2e/prompt_response_order_test.go` |
+
+[Batch rejection][beta-batches] applies at the transport layer.
+See `internal/jsonrpc/conn_test.go`, `e2e/protocol_test.go` and
+`e2e/prompt_response_order_test.go`.
 
 ## `session/update` variants
 
@@ -51,33 +65,59 @@ implemented, parked by the maintainer (needs a design decision first);
 | `agent_message_chunk` | Covered | `e2e/lifecycle_test.go` |
 | `agent_thought` | Covered | `e2e/replay_test.go` |
 | `agent_thought_chunk` | Covered | `e2e/lifecycle_test.go` |
-| `state_update` (running, requires_action, idle) | Covered | `e2e/lifecycle_test.go`, `e2e/permission_test.go` |
+| `state_update` | Covered for `running`, `requires_action`, `idle` | `e2e/lifecycle_test.go`, `e2e/permission_test.go` |
 | `tool_call_update` | Covered | `e2e/tools_test.go` |
 | `tool_call_content_chunk` | Deferred #147 | no streaming producer |
 | `terminal_update` | Covered | `e2e/terminal_test.go`, `internal/acp/terminal_test.go` |
 | `terminal_output_chunk` | Covered | `e2e/terminal_test.go`, `internal/agent/terminal_test.go` |
-| `plan_update` | Covered | `internal/acp/plan_test.go`, `e2e/mode_test.go` |
-| [`plan_removed`][beta-plan] | Covered for unfinished plans on explicit cancellation (ADR 0041) | `e2e/plan_test.go`, `e2e/plan_unix_test.go`, `internal/agent/plan_test.go` |
+| `plan_update` | Covered | `items` snapshots in `internal/acp/plan_test.go`, `e2e/plan_test.go`. No `markdown` producer. |
+| `plan_removed` | Covered for unfinished plans on explicit cancellation (ADR 0041) | `e2e/plan_test.go`, `e2e/plan_unix_test.go`, `internal/agent/plan_test.go` |
 | `available_commands_update` | Deferred #146 | the command list is static (ADR 0015) |
-| `config_option_update` | Covered for client setters | [Ordered complete snapshots](../../e2e/config_updates_test.go); agent-initiated catalog changes remain in #144 |
-| `session_info_update` | Covered | `e2e/sessions_test.go` |
+| `config_option_update` | Covered for client setters | [Ordered complete snapshots](../../e2e/config_updates_test.go). Agent-initiated catalog changes remain in #144 |
+| `session_info_update` | Covered | `e2e/sessions_test.go`, `e2e/session_title_test.go` |
 | `replay_complete` | Covered | `e2e/replay_test.go`, `internal/agent/resume_setup_test.go` |
 | `usage_update` | Covered for complete updates | [Beta.9](https://github.com/agentclientprotocol/agent-client-protocol/blob/5ae7a2a51d74f0856c2d4264db21bd23ef3c93fd/docs/protocol/v2/prompt-lifecycle.mdx#session-usage-updates) allows partial updates. acplause sends `used`, `size` and `cost` together (`e2e/lifecycle_test.go`, `e2e/usage_test.go`). |
 | `notice` | Covered | `e2e/turn_timeout_test.go`, `e2e/store_test.go` |
 | `compaction_update` | Covered | `e2e/compaction_test.go`, `e2e/commands_test.go` |
 | `compaction_summary_chunk` | Deferred #149 | snapshot form only |
+| `subagent_update` | Unsupported | No owned child sessions or child replay in `internal/agent/replay.go`. |
+| `session_message` | Unsupported | No inter-session message producer in `internal/acp/update.go`. |
+| `session_message_chunk` | Unsupported | No inter-session stream or corresponding replay snapshot. |
 
 ## Capabilities
 
+Names use the schema definition and property so that each `cancel` is
+unambiguous. Acplause sends the agent group and reads the client group
+during [initialization](https://github.com/agentclientprotocol/agent-client-protocol/blob/5ae7a2a51d74f0856c2d4264db21bd23ef3c93fd/docs/protocol/v2/initialization.mdx).
+The last three markers belong to individual updates.
+
 | Capability | Status | Evidence |
 | --- | --- | --- |
-| Agent: session delete, additional directories (list, resume and close are baseline methods) | Covered | `e2e/protocol_test.go` asserts the advertised object |
-| Agent: MCP stdio and HTTP | Covered | `e2e/mcp_test.go`, `e2e/mcp_http_test.go` |
-| Agent: prompt image, embedded context | Covered | `e2e/protocol_test.go`, `e2e/prompt_images_test.go` |
-| Agent: prompt audio | Deferred #153 | not advertised |
-| Client: form elicitation | Covered | `e2e/elicitation_test.go` |
-| Client: URL elicitation | Deferred #140 | not read or used |
-| Auth capabilities | Excluded | ADR 0023 |
+| `AgentCapabilities.session` | Covered | All seven baseline methods (new, list, resume, close, prompt, cancel, update) above. `e2e/protocol_test.go` checks the advertised object. |
+| `SessionCapabilities.options` | Covered | Discovery and initial settings in `e2e/session_options_test.go`. |
+| `SessionCapabilities.delete` | Covered | `e2e/delete_test.go` |
+| `SessionCapabilities.additionalDirectories` | Covered | `e2e/tools_test.go`, `internal/acp/options_test.go` |
+| `SessionCapabilities.title` | Covered | `e2e/protocol_test.go`, `e2e/session_title_test.go`. |
+| `SessionCapabilities.systemPrompt` | Unsupported | Even the baseline `append` mode is unavailable. `e2e/system_prompt_test.go` checks rejection. |
+| `SessionSystemPromptCapabilities.mode` | Unsupported | No extra modes advertised in `internal/acp/initialize.go`. |
+| `SessionSystemPromptModeCapabilities.override` | Unsupported | Setup rejects every non-null system prompt. |
+| `SessionCapabilities.prompt` | Covered | `e2e/protocol_test.go`, `e2e/prompt_content_test.go` |
+| `PromptCapabilities.image` | Covered for PNG/JPEG | `e2e/prompt_images_test.go` |
+| `PromptCapabilities.embeddedContext` | Covered with blob limitations below | `e2e/lifecycle_test.go` |
+| `PromptCapabilities.audio` | Deferred #153 | Unadvertised and rejected in `e2e/prompt_content_test.go`. |
+| `SessionCapabilities.mcp` | Covered | `e2e/protocol_test.go`, `e2e/mcp_setup_validation_test.go` |
+| `McpCapabilities.stdio` | Covered | `e2e/mcp_test.go` |
+| `McpCapabilities.http` | Covered | Streamable HTTP in `e2e/mcp_http_test.go`. |
+| `ClientCapabilities.elicitation` | Covered for forms | `internal/acp/elicitation_test.go` |
+| `ElicitationCapabilities.form` | Covered | `e2e/elicitation_test.go` |
+| `ElicitationCapabilities.url` | Deferred #140 | Never requested. URL support alone does not enable forms in `internal/acp/elicitation_test.go`. |
+| `AgentCapabilities.auth` | Excluded | ADR 0023 |
+| `AgentAuthCapabilities.status` | Excluded | ADR 0023 |
+| `ClientCapabilities.auth` | Excluded | ADR 0023 |
+| `ClientAuthCapabilities.terminal` | Excluded | ADR 0023 |
+| `ToolCallCapabilities.cancel` | Unsupported | Omitted from tool patches and permission subjects. |
+| `TerminalCapabilities.cancel` | Unsupported | Omitted from terminal patches. |
+| `SubagentSessionCapabilities.cancel` | Unsupported | No child-session associations. Ordinary `session/cancel` remains available. |
 
 ## Content
 
@@ -85,27 +125,31 @@ implemented, parked by the maintainer (needs a design decision first);
 | --- | --- | --- |
 | `text`, `resource_link`, embedded text resource | Covered | `internal/acp/content.go`, `e2e/lifecycle_test.go` |
 | `image` PNG/JPEG (prompts, MCP results) | Covered | `e2e/prompt_images_test.go`, `e2e/mcp_images_test.go` |
-| Other image formats | Deferred #151 | |
-| `audio` | Deferred #152–#155 | MCP audio results are omitted, not mis-encoded |
-| Embedded blob resources | Deferred #156 | |
-| Assistant image/audio output | Deferred #155 | |
-| Unknown fields and `_meta` on prompt blocks | Preserve on echo | `e2e/protocol_test.go`, `internal/agent/prompt_images_test.go` |
-| Rejection of unadvertised prompt block types | Gap (beta.4 audit) | the agent currently echoes these blocks |
+| Other image formats | Deferred #151 | `internal/media/image_test.go` checks unsupported formats. |
+| `audio` | Deferred #152–#155 | MCP audio results are omitted. See `internal/agent/mcp.go`. |
+| Embedded blob resources | Partial, #156 | Valid prompt blobs survive echo and replay. The model gets an omission marker. MCP blobs are omitted. `e2e/prompt_content_test.go`, `internal/agent/mcp.go` |
+| Assistant image/audio output | Deferred #155 | No assistant media producer. |
+| Unknown fields and `_meta` on prompt blocks | Covered on echo and replay | `e2e/prompt_content_test.go`, `e2e/opaque_content_test.go`, `internal/agent/prompt_images_test.go` |
+| Rejection of unadvertised prompt block types | Covered | Audio, custom and future types fail with `-32602` before insertion. `internal/acp/prompt_content_test.go`, `e2e/prompt_content_test.go` |
+| Tool content `content`, `diff`, `terminal` | Covered | `e2e/tools_test.go`, `e2e/edit_batch_test.go`, `e2e/terminal_test.go` |
+| Tool content `session` | Unsupported | No child session reference producer. |
 
 ## Forms, permissions, configuration
 
 | Surface | Status | Evidence |
 | --- | --- | --- |
-| String, integer, number, boolean, single and multi-select fields, titled choices, defaults, bounds | Covered | `internal/agent/form_constraints_test.go`, `internal/agent/typed_questions_test.go` |
-| String `pattern` | Removed from beta.4 | acplause sends none. Revisit the premise of [#159](https://github.com/anesthetised/acplause/issues/159). |
-| Session scope and request scope | Deferred #139 | |
+| String, integer, number, boolean, single and multi-select fields, titled choices, defaults, bounds | Covered | `internal/forms/constraints_test.go`, `internal/forms/typed_test.go`, `e2e/form_constraints_test.go`, `e2e/typed_questions_test.go` |
+| String `pattern` | Absent in beta.9 | `e2e/form_constraints_test.go` checks rejection by `ask_user`. Revisit the premise of [#159](https://github.com/anesthetised/acplause/issues/159). |
+| Session scope with `toolCallId` | Covered | `e2e/elicitation_test.go` |
+| Session scope without a tool and request scope | Deferred #139 | No producer outside `ask_user`. |
+| URL mode and completion | Deferred #140 | No URL flow. |
 | Permission subjects `tool_call`, `command` | Covered | `e2e/permission_test.go` |
 | Permission kinds `allow_once`, `reject_once` | Covered | `e2e/permission_test.go` |
-| Permission kinds `allow_always`, `reject_always` | Covered for `bash` | `internal/agent/remember_test.go`, `e2e/remembered_permission_test.go` |
+| Permission kinds `allow_always`, `reject_always` | Covered for the native shell | `internal/agent/remember_test.go`, `e2e/remembered_permission_test.go` |
 | Select config options (model, effort, mode), groups | Covered | `e2e/catalog_test.go`, `e2e/selection_test.go` |
 | Boolean config options | Covered | `e2e/speed_test.go` |
 | `command` slash command advertisement | Covered | `e2e/commands_test.go` checks `/compact` on new and resume |
-| `text` command input | Deferred #145 | |
+| `text` command input | Deferred #145 | `e2e/commands_test.go` covers the argument-free command. |
 
 ## Mode changes during foreground work
 
@@ -220,10 +264,11 @@ configured values. Tests cover both setup methods and credential handling.
 
 ## Remaining blockers
 
-#157 stays open: its dependencies #139–#140, #143–#156 are parked, so the
-matrix cannot be final. Each deferral is a maintainer decision recorded on its
-issue. Item 2 of the issue (optional-field, null and `_meta` audit) has not
-been done beyond the pointers above; file a focused issue for any gap found.
+Keep #157 open for deferred features and [field audit follow-ups](acp-v2-field-audit.md#follow-ups).
+The inventory records observed slices even where a broader issue remains
+open, including boolean speed selection (#143) and client-triggered config
+updates (#144). The media design in #150 precedes the remaining media
+features. Unsupported surfaces above have no implied implementation decision.
 
 [beta-schema]: https://github.com/agentclientprotocol/agent-client-protocol/blob/840484ff59b3deb1314d1a74e351cd16ef052b30/schema/v2/schema.json
 [beta-changelog]: https://github.com/agentclientprotocol/agent-client-protocol/blob/840484ff59b3deb1314d1a74e351cd16ef052b30/schema/v2/CHANGELOG.md
