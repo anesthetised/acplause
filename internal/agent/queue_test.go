@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/anesthetised/acplause/internal/acp"
 	"github.com/anesthetised/acplause/internal/llm"
@@ -68,6 +67,7 @@ func TestPromptWaitsForPendingResume(t *testing.T) {
 				return &llm.Completion{Content: "done", FinishReason: llm.FinishStop}, nil
 			})
 			c := startAgent(t, t.TempDir(), model, nil, func(st Store) Store { gate.Store = st; return gate })
+			defer close(gate.release)
 			c.initialize()
 			cwd := t.TempDir()
 			sid := c.newSession(cwd)
@@ -75,13 +75,8 @@ func TestPromptWaitsForPendingResume(t *testing.T) {
 			resume := c.send(acp.MethodSessionResume, map[string]any{"sessionId": sid, "cwd": cwd})
 			<-gate.entered
 			prompt := c.prompt(sid, "hi")
-			// Settle the resume only once the prompt is queued behind it.
-			for queued := false; !queued; time.Sleep(time.Millisecond) {
-				c.agent.mu.Lock()
-				op := c.agent.operations[sid]
-				queued = op != nil && op.previous != nil // set under mu, unlike op.prompt
-				c.agent.mu.Unlock()
-			}
+			promptID := c.lastID()
+			c.fenceReader() // The reader has dispatched the prompt while setup is pending.
 			switch outcome {
 			case "success":
 				gate.release <- nil
@@ -103,7 +98,7 @@ func TestPromptWaitsForPendingResume(t *testing.T) {
 					t.Fatalf("prompt after failed setup: %+v", r)
 				}
 			case "cancelled":
-				c.notify("$/cancel_request", map[string]any{"requestId": c.lastID()})
+				c.notify("$/cancel_request", map[string]any{"requestId": promptID})
 				if r := c.await(prompt); r.Error == nil || r.Error.Code != -32800 {
 					t.Fatalf("cancelled prompt: %+v", r)
 				}
