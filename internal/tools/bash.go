@@ -129,10 +129,14 @@ type ShellObserver struct {
 // after a wakeup, since multiple writes may share a single notification.
 func (o *ShellObserver) Changed() <-chan struct{} { return o.changed }
 
-// Snapshot copies retained output from offset without exposing writer memory.
+// Snapshot returns an empty snapshot until start is confirmed, then copies
+// retained output from offset without exposing writer memory.
 func (o *ShellObserver) Snapshot(offset int) ShellSnapshot {
 	o.mu.Lock()
 	defer o.mu.Unlock()
+	if !o.started {
+		return ShellSnapshot{}
+	}
 	var exit *ShellExit
 	if o.exit != nil {
 		v := *o.exit
@@ -145,13 +149,15 @@ func (o *ShellObserver) Snapshot(offset int) ShellSnapshot {
 		Output: slices.Clone(o.output.data[min(max(offset, 0), len(o.output.data)):]), Dropped: o.output.dropped, Exit: exit}
 }
 
-// Write only retains a bounded prefix and wakes the consumer; it never calls
-// consumer code or waits on publication. exec serializes combined pipe writes.
+// Write drains the pipe even before startShell returns. The start notification
+// publishes any early bytes together with the command and working directory.
 func (o *ShellObserver) Write(p []byte) (int, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	n, err := o.output.Write(p)
-	o.wake()
+	if o.started {
+		o.wake()
+	}
 	return n, err
 }
 

@@ -11,6 +11,35 @@ import (
 	"time"
 )
 
+func TestShellObserverBuffersOutputUntilStart(t *testing.T) {
+	w := newWorkspace(t, Options{OutputLimit: 3})
+	call, err := w.prepare(testShellName(), map[string]string{"command": testShellCommand("true", "$null = 1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := call.ObserveShell()
+	// A pipe reader can reach Write before startShell returns. Force that
+	// ordering without relying on process scheduling or another output byte.
+	if n, err := o.Write([]byte("early")); n != 5 || err != nil {
+		t.Fatalf("early write: %d, %v", n, err)
+	}
+	if s := o.Snapshot(0); s.Started || len(s.Output) != 0 || s.Dropped != 0 || s.Exit != nil {
+		t.Fatalf("visible before start: %+v", s)
+	}
+	select {
+	case <-o.Changed():
+		t.Fatal("output signalled before start")
+	default:
+	}
+	if r := call.Run(t.Context()); r.Failed {
+		t.Fatal(r.Output)
+	}
+	s := o.Snapshot(0)
+	if !s.Started || s.Command != call.Command || s.Cwd != w.cwd || string(s.Output) != "ear" || s.Dropped != 2 {
+		t.Fatalf("buffered output after start: %+v", s)
+	}
+}
+
 func TestShellObserverStreamsBeforeExit(t *testing.T) {
 	w := newWorkspace(t, Options{OutputLimit: 8})
 	call, err := w.prepare(testShellName(), map[string]string{"command": testShellCommand(`printf '\342'; while [ ! -f release ]; do sleep 0.01; done; printf '\202\254\000\377xyzMORE' >&2; exit 7`, `$out = [Console]::OpenStandardOutput(); $out.WriteByte(226); $out.Flush(); while (!(Test-Path release)) { Start-Sleep -Milliseconds 10 }; $err = [Console]::OpenStandardError(); $bytes = [byte[]](130,172,0,255,120,121,122,77,79,82,69); $err.Write($bytes, 0, $bytes.Length); $err.Flush(); exit 7`)})
