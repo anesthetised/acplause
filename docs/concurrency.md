@@ -187,6 +187,9 @@ for cancellation links in `Agent.reserveOperation`, `Session.insert`,
 
 ## Replies and the insertion boundary
 
+The [prompt admission tables](testing/prompt-admission.md) trace each stage
+through activation, retry handling, cancellation and insertion to its tests.
+
 Handlers that wait return a `*jsonrpc.Reply` and settle it later
 (`jsonrpc/reply.go`). The reply is bound before the handler runs, so work may
 settle it first; only the first settlement counts. A request's context ends
@@ -201,8 +204,8 @@ when it is answered, on `$/cancel_request`, or when `Serve` returns.
 | `session/list` | the job in `Agent.listSessions` |
 | `session/resume` | the operation goroutine (`Agent.resumeSession`) |
 | `session/close`, `session/delete` | the operation goroutine, or the close handler when there is no active session or earlier work to wait for. Close settles after cleanup even when cancelled. Delete may reject a cancelled waiter early and still runs terminal cleanup |
-| `session/prompt`, before submission | the handler when the session is unknown or lost; otherwise `Agent.startOperation`, when the prompt waited behind setup and was cancelled, setup failed, or the session is gone |
-| `session/prompt`, after submission | the `Session`: `Session.submit` (in-memory recorded key, closed, lost, no model), `Session.resolveRecorded` (stored owner check), `Session.withdraw`, `Session.Cancel` (queued prompts), `Session.insert` on the worker |
+| `session/prompt`, before submission | `Agent.rejectLater` for an unavailable session, or `Agent.startOperation` for cancellation, failed activation or a stale generation |
+| `session/prompt`, after submission | `Session.submit` (closed, lost, recorded key, setup failure, cancellation, command or model checks), `Session.resolveRecorded` (stored owner check), `Session.withdraw` or `Session.Cancel` (queued prompts), `Session.insert` on the worker |
 | any handler that panics or a method that does not exist | `Conn` itself |
 
 `session/cancel` is a notification. `Agent.cancelWaitingPrompts` only cancels
@@ -279,13 +282,15 @@ pending resume publishes afterwards.
   Every operation waits for its predecessor before closing `done`, which
   publishes `err` under `Agent.mu` and removes the
   operation if it is still the tail.
-- **Prompt.** A cold resume cannot admit prompts until its successful response,
-  including after its replay marker. On an active session, with nothing pending, `Agent.prompt` submits straight to the
-  session queue. Otherwise it joins the chain marked `prompt` and, once
-  predecessors finish, takes the error of the nearest setup
-  predecessor: failed setup rejects the prompt before insertion, while an
-  earlier cancelled prompt does not. Then it submits with the request's
-  reply, which the session owns from then on.
+- **Prompt.** During a cold resume, `Agent.prompt` rejects prompts until the
+  writer starts the success response, even if the replay marker has already
+  reached the client. Prompts received during the write wait for its success.
+  An active session with no pending operations receives new work directly.
+  Otherwise a prompt reserves its position in the chain. After predecessors
+  finish, it passes the error of the nearest setup still pending at receipt
+  to `Session.submit`. A recorded retry can recover its original ID despite
+  that error. New work inherits the setup failure. The session owns the reply
+  from submission onward.
 - **Resume.** The reader reserves a cursor replay before starting any
   background work. A cursor received while an earlier resume, setter or terminal
   operation still owes conflicting updates receives acplause error `1001`.
@@ -406,8 +411,9 @@ Loss is detected at these points:
 - `Session.flush`, `Session.claimTurn`, or a recorded retry receiving
   `store.ErrLost`, under `flushMu` and `Session.mu`. `Session.loseLocked`
   revokes activation while the session remains cached. A prompt received
-  during cold resume gets `-32002` with its session ID. With no pending
-  operation it receives the ownership error.
+  while that lost generation still has a pending operation gets `-32002`
+  with its session ID. With no pending operation it receives the ownership
+  error.
 - `Agent.acquire`, when the live session was not continuously owned.
 - `Agent.publishWarm`, when the lease changed during setup or replay. The
   current resume reports lease loss and later resume reservations can still

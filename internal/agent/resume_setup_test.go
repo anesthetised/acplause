@@ -413,24 +413,20 @@ func TestCursorDuringLeaseRelease(t *testing.T) {
 }
 
 func TestAdmissionsDuringColdResponseWrite(t *testing.T) {
-	for _, outcome := range []string{"before bytes", "after bytes", "short", "failure", "close"} {
+	for _, outcome := range []string{"before bytes", "after bytes", "short", "failure", "close", "lease loss"} {
 		t.Run(outcome, func(t *testing.T) {
 			entered, release, listed := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			unblock := sync.OnceFunc(func() { close(release) })
 			defer unblock()
-			armed := make(chan struct{})
+			var armed atomic.Bool
 			model := make(scriptedModel, 3)
 			for range cap(model) {
 				model.reply("ok", llm.FinishStop, nil)
 			}
 			c := startAgentWithOutput(t, t.TempDir(), model, nil, func(w io.Writer) io.Writer {
 				return replayTestWriter(func(line []byte) (int, error) {
-					select {
-					case <-armed:
-					default:
-						return w.Write(line)
-					}
-					if !bytes.Contains(line, []byte(`"availableCommands"`)) || bytes.Contains(line, []byte(`"sessionId"`)) {
+					if !bytes.Contains(line, []byte(`"availableCommands"`)) || bytes.Contains(line, []byte(`"sessionId"`)) ||
+						!armed.CompareAndSwap(true, false) {
 						return w.Write(line)
 					}
 					if outcome == "after bytes" {
@@ -456,7 +452,7 @@ func TestAdmissionsDuringColdResponseWrite(t *testing.T) {
 			id := c.newSession(cwd)
 			other := c.newSession(cwd)
 			c.ok(acp.MethodSessionClose, map[string]any{"sessionId": id}, nil)
-			close(armed)
+			armed.Store(true)
 			resumed := c.send(acp.MethodSessionResume, map[string]any{"sessionId": id, "cwd": cwd})
 			issue50Wait(t, entered)
 			c.agent.mu.Lock()
@@ -488,6 +484,14 @@ func TestAdmissionsDuringColdResponseWrite(t *testing.T) {
 				t.Errorf("work preceded write outcome: keys=%v model=%q", s.keys, s.model)
 			}
 			s.mu.Unlock()
+			if outcome == "lease loss" {
+				// Revoke ownership after every request has been staged but
+				// before the writer reports success for the old generation.
+				if err := c.agent.cfg.Store.Release(t.Context(), id); err != nil {
+					t.Fatal(err)
+				}
+				c.agent.renew()
+			}
 			unblock()
 			if outcome == "short" || outcome == "failure" {
 				c.agent.jobs.Wait()
@@ -518,10 +522,32 @@ func TestAdmissionsDuringColdResponseWrite(t *testing.T) {
 					t.Fatalf("withdrawn prompt = %+v", r)
 				}
 			}
-			if outcome == "close" {
+			if outcome == "close" || outcome == "lease loss" {
 				for _, ch := range []<-chan rpcResponse{config, first, second, joined} {
 					if r := c.await(ch); r.Error == nil {
-						t.Fatal("close admitted staged work")
+						t.Fatalf("%s admitted staged work", outcome)
+					}
+				}
+				if outcome == "lease loss" {
+					issue50Wait(t, s.written)
+					s.mu.Lock()
+					if s.activation.Load() != activationLost || len(s.keys) != 0 || s.model != "m" || len(model) != 3 {
+						t.Error("late write reactivated the lost session or admitted staged work")
+					}
+					s.mu.Unlock()
+					c.ok(acp.MethodSessionResume, map[string]any{"sessionId": id, "cwd": cwd}, nil)
+					if r := c.await(c.promptWithKey(id, "first", "fresh")); r.Error != nil {
+						t.Fatal(r.Error)
+					}
+					// Both resumes sent idle snapshots. Match the new insertion
+					// before checking how its turn ended.
+					echo := c.waitFor(id, func(n notification) bool { return n.Update.Kind == "user_message" })
+					var msg acp.UserMessage
+					if err := json.Unmarshal(echo.Update.Raw, &msg); err != nil || len(msg.Content) != 1 || msg.Content[0].Text != "fresh" {
+						t.Fatalf("wrong prompt after reacquisition: %s, %v", echo.Update.Raw, err)
+					}
+					if idle := lastIdle(c.untilIdle(id)); idle.Update.StopReason != "end_turn" || len(model) != 2 {
+						t.Fatalf("fresh attempt after reacquisition: %+v", idle)
 					}
 				}
 				return

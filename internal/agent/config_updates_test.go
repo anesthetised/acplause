@@ -130,6 +130,51 @@ func (s gatedConfigResumeFailure) Acquire(context.Context, string) (*store.Loade
 	return nil, errors.New("resume fixture failed")
 }
 
+func TestPromptBehindSetterInheritsPendingResumeError(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	model := make(scriptedModel, 1)
+	model <- func(_ context.Context, req llm.Request, _ func(llm.Delta)) (*llm.Completion, error) {
+		if req.Model != "r" || len(req.Messages) == 0 || req.Messages[len(req.Messages)-1].Content != "fresh" {
+			t.Errorf("expected only the fresh prompt on model r, got model %q with %d messages", req.Model, len(req.Messages))
+		}
+		return &llm.Completion{FinishReason: llm.FinishStop}, nil
+	}
+	c := startAgent(t, t.TempDir(), model, nil, func(st Store) Store {
+		return gatedConfigResumeFailure{st, entered, release}
+	})
+	c.initialize()
+	cwd := t.TempDir()
+	id := c.newSession(cwd)
+	resume := c.send(acp.MethodSessionResume, map[string]any{"sessionId": id, "cwd": cwd})
+	issue50Wait(t, entered)
+	set := c.send(acp.MethodSessionSetConfig, map[string]string{"sessionId": id, "configId": configModel, "type": acp.ConfigValueID, "value": "r"})
+	first := c.promptWithKey(id, "k", "original")
+	joined := c.promptWithKey(id, "k", "duplicate")
+	c.fenceReader()
+	unblock()
+
+	setup := c.await(resume)
+	if setup.Error == nil || setup.Error.Code != jsonrpc.CodeInternalError {
+		t.Fatalf("resume: %+v", setup)
+	}
+	if r := c.await(set); r.Error != nil {
+		t.Fatalf("setter: %v", r.Error)
+	}
+	for _, pending := range []<-chan rpcResponse{first, joined} {
+		if r := c.await(pending); r.Error == nil || r.Error.Code != setup.Error.Code || r.Error.Message != setup.Error.Message {
+			t.Fatalf("prompt: %+v, want pending resume error %v", r, setup.Error)
+		}
+	}
+	if r := c.await(c.promptWithKey(id, "k", "fresh")); r.Error != nil {
+		t.Fatal(r.Error)
+	}
+	if idle := lastIdle(c.untilIdle(id)); idle.Update.StopReason != "end_turn" || len(model) != 0 {
+		t.Fatalf("fresh attempt: %+v", idle)
+	}
+}
+
 func TestPromptAfterFailedResumeAndSuccessfulSetter(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(release) })

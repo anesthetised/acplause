@@ -45,8 +45,8 @@ func (g *keyedSaveGate) Save(ctx context.Context, sess store.Session, h, tr []st
 
 func TestKeyedRetryCancellationAtCommit(t *testing.T) {
 	for _, committed := range []bool{false, true} {
-		for _, member := range []string{"original", "duplicate"} {
-			t.Run(map[bool]string{false: "before", true: "after"}[committed]+"/"+member, func(t *testing.T) {
+		for _, target := range []string{"original", "duplicate", "session"} {
+			t.Run(map[bool]string{false: "before", true: "after"}[committed]+"/"+target, func(t *testing.T) {
 				gate := &keyedSaveGate{commitFirst: committed, entered: make(chan context.Context, 1), release: make(chan struct{})}
 				model := make(scriptedModel, 1)
 				model.reply("done", llm.FinishStop, nil)
@@ -65,11 +65,14 @@ func TestKeyedRetryCancellationAtCommit(t *testing.T) {
 					t.Fatal("insertion did not reach store")
 				}
 				second := c.promptWithKey(sid, "key", "duplicate")
-				cancelID := originalID
-				if member == "duplicate" {
-					cancelID = c.lastID()
+				switch target {
+				case "original":
+					c.notify("$/cancel_request", map[string]any{"requestId": originalID})
+				case "duplicate":
+					c.notify("$/cancel_request", map[string]any{"requestId": c.lastID()})
+				case "session":
+					c.notify(acp.MethodSessionCancel, map[string]any{"sessionId": sid})
 				}
-				c.notify("$/cancel_request", map[string]any{"requestId": cancelID})
 				c.fenceReader() // Fence the wire notification, without waiting on the save context.
 				select {
 				case <-saving.Done():
@@ -96,18 +99,43 @@ func TestKeyedRetryCancellationAtCommit(t *testing.T) {
 				} else if one.Error == nil || one.Error.Code != -32800 || two.Error == nil || two.Error.Code != -32800 {
 					t.Fatalf("withdrawal: %+v %+v", one, two)
 				}
+				// Cancellation before commit frees the key for the fresh attempt.
+				// After commit only session/cancel can stop the accepted turn.
+				wantText, wantStop := "fresh attempt", "end_turn"
+				if committed {
+					wantText = "first"
+					if target == "session" {
+						wantStop = "cancelled"
+					}
+				}
+				var accepted acp.PromptResponse
+				if err := json.Unmarshal(retry.Result, &accepted); err != nil || accepted.MessageID == "" {
+					t.Fatalf("retry result: %s, %v", retry.Result, err)
+				}
 				updates := c.untilIdle(sid)
 				var echoes, running int
 				for _, n := range updates {
 					if n.Update.Kind == "user_message" {
+						var msg acp.UserMessage
+						if err := json.Unmarshal(n.Update.Raw, &msg); err != nil || msg.MessageID != accepted.MessageID ||
+							len(msg.Content) != 1 || msg.Content[0].Text != wantText {
+							t.Fatalf("wrong insertion: %s, %v", n.Update.Raw, err)
+						}
 						echoes++
 					}
 					if n.Update.State == "running" {
 						running++
 					}
 				}
-				if echoes != 1 || running != 1 || lastIdle(updates).Update.StopReason != "end_turn" {
+				if echoes != 1 || running != 1 || lastIdle(updates).Update.StopReason != wantStop {
 					t.Fatalf("turn lifecycle: %+v", updates)
+				}
+				if wantStop == "cancelled" && len(model) != 1 {
+					t.Fatal("model ran after session cancellation during commit")
+				}
+				c.ok(acp.MethodSessionClose, map[string]any{"sessionId": sid}, nil)
+				if len(c.updates) != 0 {
+					t.Fatal("extra updates after the single accepted turn")
 				}
 			})
 		}
