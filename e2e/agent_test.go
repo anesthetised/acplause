@@ -267,7 +267,9 @@ func (a *agent) exit() {
 // read decodes and validates each line of output.
 func (a *agent) read(stdout io.Reader, v *validator) error {
 	sc := bufio.NewScanner(stdout)
-	sc.Buffer(nil, 16<<20)
+	// A user_message can echo or replay content from a 64 MiB input line
+	// (jsonrpc.maxLine). Allow another MiB for framing, allocated on demand.
+	sc.Buffer(nil, 65<<20)
 	for seq := 1; sc.Scan(); seq++ {
 		if err := a.accept(v, seq, sc.Bytes()); err != nil {
 			return fmt.Errorf("line %d: %w", seq, err)
