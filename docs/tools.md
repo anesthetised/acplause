@@ -55,8 +55,19 @@ excluded during traversal, and directory symlinks are not followed. This policy 
 
 ## File edits
 
-`write_file`, `edit` and `edit_batch` report what they changed as a diff in the tool call,
-with a `git_patch` unless the change is too large to diff.
+`write_file`, `edit` and `edit_batch` show a diff before asking permission,
+including a `git_patch` when the change can be rendered. The original file
+and final content must each fit within 5 MiB. An unreadable or oversized
+original fails before permission, even for a complete overwrite.
+
+Each preview retains the original bytes and the proposed result for one
+attempt. After approval, the tool checks the original bytes through the
+same open file it will write. If the file changed or disappeared, the tool
+fails without writing. Creating a file with `write_file` requires a free
+path. If a file or symlink appeared while permission was pending, the
+exclusive creation fails. In either case, the agent needs a fresh read,
+call and approval. The check cannot prevent concurrent writes after the
+comparison or guarantee atomicity across a crash.
 
 `edit_batch` takes a required `path` and `edits` array of 1–50 objects with
 explicit string `old_text` and `new_text`. It operates on one existing regular
@@ -69,14 +80,9 @@ empty `new_text` deletes the match. For example:
 {"path":"main.go","edits":[{"old_text":"oldName","new_text":"newName"},{"old_text":"newName()","new_text":"newName(ctx)"}]}
 ```
 
-The whole batch is validated before one diff is shown for one permission.
-Preview retains the original bytes and the final candidate. Before writing,
-the tool rereads the bounded file and compares its bytes with that original.
-A changed, deleted or nonregular target fails without writing and requires a
-new read, call and approval. Failed validation or a rejection/cancellation while
-permission is pending never writes. The successful diff describes the retained candidate that was
-approved. This is validation before writing, not crash-atomic persistence or a
-lock against external changes racing after the final comparison.
+The tool validates the whole batch before showing one diff for one
+permission. Failed validation, rejection or cancellation while permission
+is pending leaves the file unchanged.
 
 ## Permissions
 

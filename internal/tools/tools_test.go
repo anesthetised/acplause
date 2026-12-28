@@ -64,14 +64,21 @@ func (w *workspace) prepare(name string, args any) (*Call, error) {
 	return w.tb.Prepare(name, string(raw))
 }
 
-// run prepares and runs a call that must be valid.
+// run follows the agent's preview-before-execution sequence.
 func (w *workspace) run(name string, args any) Result {
 	w.t.Helper()
 	call, err := w.prepare(name, args)
 	if err != nil {
 		w.t.Fatalf("prepare %s: %v", name, err)
 	}
-	return call.Run(context.Background())
+	return previewAndRun(w.t.Context(), call)
+}
+
+func previewAndRun(ctx context.Context, call *Call) Result {
+	if _, err := call.Preview(ctx); err != nil {
+		return Result{Failed: true, Output: err.Error()}
+	}
+	return call.Run(ctx)
 }
 
 func (w *workspace) ok(name string, args any) string {
@@ -555,10 +562,13 @@ func TestInstructions(t *testing.T) {
 func TestCancelledWriteNeverTruncates(t *testing.T) {
 	w := newWorkspace(t, Options{})
 	old, updated := strings.Repeat("o", 4<<20), strings.Repeat("n", 4<<20)
+	call, err := w.prepare("write_file", map[string]string{"path": "f.txt", "content": updated})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := range 40 {
 		w.write("f.txt", old)
-		call, err := w.prepare("write_file", map[string]string{"path": "f.txt", "content": updated})
-		if err != nil {
+		if _, err := call.Preview(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(context.Background())

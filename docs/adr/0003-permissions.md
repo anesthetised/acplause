@@ -1,6 +1,7 @@
 # ADR 0003: Ask permission before changing files or running commands
 
 - Status: accepted; decision 2 narrowed for `bash` by [ADR 0029](0029-session-remembered-permissions.md)
+- Decision 3 clarified for file changes by [ADR 0049](0049-file-approval.md).
 - Decision 7 superseded by [ADR 0034](0034-permission-request-cancellation.md).
 - Date: 2026-10-19
 - Issue: #3
