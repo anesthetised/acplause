@@ -192,3 +192,19 @@ func TestVersionProcessDoesNotInitializeAgent(t *testing.T) {
 		t.Fatalf("version initialized data directory: %v", err)
 	}
 }
+
+func TestServerRejectsInvalidAPIURLBeforeOpeningStore(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "unused")
+	code, report := runDoctorBinary(t, nil, []string{
+		"ACPLAUSE_BASE_URL=http://localhost/v1?key=secret-query",
+		"ACPLAUSE_API_KEY=secret-key",
+		"ACPLAUSE_DATA_DIR=" + dir,
+	})
+	if code != 1 || !strings.Contains(report, "ACPLAUSE_BASE_URL") || strings.Contains(report, "secret-") || strings.Contains(report, "localhost") {
+		t.Fatalf("code=%d report=%q", code, report)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("invalid API root initialized data directory: %v", err)
+	}
+}

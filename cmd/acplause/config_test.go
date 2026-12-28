@@ -49,7 +49,7 @@ func TestLoadConfigErrors(t *testing.T) {
 }
 
 func TestLoadConfigErrorsOmitValues(t *testing.T) {
-	keys := []string{"ACPLAUSE_API", "ACPLAUSE_MAX_ROUNDS", "ACPLAUSE_BASH_TIMEOUT", "ACPLAUSE_MCP_TIMEOUT", "ACPLAUSE_LOG_LEVEL"}
+	keys := []string{"ACPLAUSE_API", "ACPLAUSE_BASE_URL", "ACPLAUSE_MAX_ROUNDS", "ACPLAUSE_BASH_TIMEOUT", "ACPLAUSE_MCP_TIMEOUT", "ACPLAUSE_LOG_LEVEL"}
 	settings := map[string]string{}
 	for _, k := range keys {
 		settings[k] = "secret-marker"
@@ -62,6 +62,25 @@ func TestLoadConfigErrorsOmitValues(t *testing.T) {
 	}
 	if err != nil && strings.Contains(err.Error(), "secret-marker") {
 		t.Fatalf("error echoes a value: %v", err)
+	}
+}
+
+func TestLoadConfigAPIURL(t *testing.T) {
+	for _, root := range []string{"http://localhost:1234/v1", "http://[::1]:8080/api/v1/", "https://example.test/gateway/api/v1"} {
+		cfg, err := loadConfig(env(map[string]string{"ACPLAUSE_BASE_URL": root}))
+		if err != nil || cfg.BaseURL != root {
+			t.Errorf("API root %q: got %q, %v", root, cfg.BaseURL, err)
+		}
+	}
+	for _, root := range []string{
+		"/secret-marker", "ftp://secret-marker/v1", "https://secret-marker:0/v1",
+		"https://user:secret-marker@example.test/api", "https://example.test/api?key=secret-marker",
+		"https://example.test/api#secret-marker", "http://secret-marker:%xx",
+	} {
+		_, err := loadConfig(env(map[string]string{"ACPLAUSE_BASE_URL": root}))
+		if err == nil || !strings.Contains(err.Error(), "ACPLAUSE_BASE_URL") || strings.Contains(err.Error(), "secret-marker") {
+			t.Errorf("invalid API root %q: got %v", root, err)
+		}
 	}
 }
 
