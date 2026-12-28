@@ -163,6 +163,12 @@ Per session:
 | Terminal pump | `Session.executeTool` in `terminal.go`, per observed shell call | publishes shell output under `Session.mu` and saves at tool start; joined before the tool finishes |
 | MCP close on loss | `Session.loseLocked` | |
 
+The shell pipe can deliver bytes before `startShell` returns. The observer
+buffers them immediately within its output cap. Under `ShellObserver.mu`,
+a successful start publishes the command and working directory and wakes
+the terminal pump. Until then, writes do not signal the pump and even a
+timer-driven snapshot returns no output or dropped-byte count.
+
 Per MCP server, all owned by the session's `mcp.Manager`:
 
 | Goroutine | Started by |
