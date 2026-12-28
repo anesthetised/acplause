@@ -63,11 +63,12 @@ func (u *responsesUsage) usage() *Usage {
 // responsesItemState keeps argument fragments apart by output index. A call
 // only becomes executable when the provider confirms a complete item.
 type responsesItemState struct {
-	callSeen bool
-	done     json.RawMessage
-	text     strings.Builder
-	args     strings.Builder
-	fullArgs *string
+	callSeen  bool
+	done      responsesOutputItem
+	reasoning json.RawMessage
+	text      strings.Builder
+	args      strings.Builder
+	fullArgs  *string
 }
 
 type responsesOutputItem struct {
@@ -83,8 +84,38 @@ type responsesOutputItem struct {
 	} `json:"content"`
 }
 
-func readResponsesStream(ctx context.Context, body io.Reader, onDelta func(Delta)) (*Completion, error) {
-	stream := newSSEReader(body)
+// checkArguments bounds each complete snapshot separately. The same bytes
+// can appear in deltas, an arguments event, an item and the terminal payload.
+func (l responseLimits) checkArguments(args *string) error {
+	if args != nil && len(*args) > l.arguments {
+		return limitError("tool call arguments", l.arguments)
+	}
+	return nil
+}
+
+// setOutput validates even a terminal copy of an already completed call.
+// The streamed item remains authoritative when both are present.
+func (state *responsesItemState) setOutput(raw json.RawMessage, limits responseLimits, terminal bool) error {
+	var item responsesOutputItem
+	if err := json.Unmarshal(raw, &item); err != nil || item.Type == "" {
+		return &Error{Kind: KindProtocol, Message: "malformed Responses output item"}
+	}
+	if item.Type == "function_call" {
+		if err := limits.checkArguments(item.Arguments); err != nil {
+			return err
+		}
+	}
+	if !terminal || state.done.Type == "" {
+		state.done = item
+		if item.Type == "reasoning" {
+			state.reasoning = raw
+		}
+	}
+	return nil
+}
+
+func (client *Client) readResponsesStream(ctx context.Context, body io.Reader, onDelta func(Delta)) (*Completion, error) {
+	stream := newSSEReader(body, client.limits)
 	var reasoning strings.Builder
 	items := make(map[int]*responsesItemState)
 	itemAt := func(index int) *responsesItemState {
@@ -103,7 +134,7 @@ func readResponsesStream(ctx context.Context, body io.Reader, onDelta func(Delta
 			return nil, &Error{Kind: KindProtocol, Message: "Responses stream ended before a terminal event"}
 		case err != nil:
 			if e, ok := errors.AsType[*Error](err); ok {
-				return nil, e // idle timeout
+				return nil, e
 			}
 			return nil, &Error{Kind: KindUnreachable, Message: err.Error()}
 		}
@@ -131,20 +162,33 @@ func readResponsesStream(ctx context.Context, body io.Reader, onDelta func(Delta
 				return nil, &Error{Kind: KindProtocol, Message: "malformed Responses output item"}
 			}
 			if item.Type == "function_call" {
+				var call struct {
+					Arguments *string `json:"arguments"`
+				}
+				if err := json.Unmarshal(e.Item, &call); err != nil {
+					return nil, &Error{Kind: KindProtocol, Message: "malformed Responses output item"}
+				}
+				if err := client.limits.checkArguments(call.Arguments); err != nil {
+					return nil, err
+				}
 				itemAt(e.Index).callSeen = true
 			}
 		case "response.function_call_arguments.delta":
 			item := itemAt(e.Index)
 			item.callSeen = true
-			item.args.WriteString(e.Delta)
+			if err := client.limits.appendArguments(&item.args, e.Delta); err != nil {
+				return nil, err
+			}
 		case "response.function_call_arguments.done":
+			if err := client.limits.checkArguments(e.Arguments); err != nil {
+				return nil, err
+			}
 			item := itemAt(e.Index)
 			item.callSeen, item.fullArgs = true, e.Arguments
 		case "response.output_item.done":
-			if len(e.Item) == 0 || string(e.Item) == "null" {
-				return nil, &Error{Kind: KindProtocol, Message: "malformed Responses output item"}
+			if err := itemAt(e.Index).setOutput(e.Item, client.limits, false); err != nil {
+				return nil, err
 			}
-			itemAt(e.Index).done = e.Item
 		case "error", "response.failed":
 			if e.Response != nil && e.Response.Error != nil {
 				return nil, e.Response.Error.toError()
@@ -166,9 +210,8 @@ func readResponsesStream(ctx context.Context, body io.Reader, onDelta func(Delta
 				}
 			}
 			for i, raw := range e.Response.Output {
-				state := itemAt(i)
-				if state.done == nil {
-					state.done = raw
+				if err := itemAt(i).setOutput(raw, client.limits, true); err != nil {
+					return nil, err
 				}
 			}
 			return completeResponses(items, reasoning.String(), finish, e.Response.Usage.usage(), onDelta)
@@ -186,12 +229,7 @@ func completeResponses(items map[int]*responsesItemState, reasoning, finish stri
 	seenCalls := make(map[string]bool)
 	for _, idx := range slices.Sorted(maps.Keys(items)) {
 		state := items[idx]
-		var item responsesOutputItem
-		if state.done != nil {
-			if err := json.Unmarshal(state.done, &item); err != nil || item.Type == "" {
-				return nil, &Error{Kind: KindProtocol, Message: "malformed Responses output item"}
-			}
-		}
+		item := state.done
 		if finish == FinishStop {
 			switch {
 			case item.Type == "function_call":
@@ -211,7 +249,7 @@ func completeResponses(items map[int]*responsesItemState, reasoning, finish stri
 				return nil, &Error{Kind: KindProtocol, Message: "Responses stream contains an unfinished function call"}
 			case item.Type == "reasoning":
 				var detail ReasoningDetail
-				if err := json.Unmarshal(state.done, &detail); err != nil {
+				if err := json.Unmarshal(state.reasoning, &detail); err != nil {
 					return nil, &Error{Kind: KindProtocol, Message: "malformed Responses reasoning item"}
 				}
 				c.ReasoningDetails = append(c.ReasoningDetails, detail)

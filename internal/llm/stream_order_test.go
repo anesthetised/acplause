@@ -9,7 +9,7 @@ import (
 func TestChatPreservesToolCallIndexOrder(t *testing.T) {
 	stream := data(`{"choices":[{"delta":{"tool_calls":[{"index":1,"id":"edit","function":{"name":"edit","arguments":"{}"}}]}}]}`) +
 		data(`{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"create","function":{"name":"write_file","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`) + data(`[DONE]`)
-	c, err := readStream(context.Background(), strings.NewReader(stream), func(Delta) {})
+	c, err := New(Config{}).readStream(context.Background(), strings.NewReader(stream), func(Delta) {})
 	if err != nil {
 		t.Fatal(err)
 	}

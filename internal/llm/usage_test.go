@@ -133,7 +133,7 @@ func TestUsageAvailabilityThroughStream(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			wire := data(`{"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]`+tc.usage+`}`) + data(`[DONE]`)
-			c, err := readStream(context.Background(), strings.NewReader(wire), func(Delta) {})
+			c, err := New(Config{}).readStream(context.Background(), strings.NewReader(wire), func(Delta) {})
 			if err != nil || c.Content != "ok" || (c.Usage != nil) != tc.present {
 				t.Fatalf("stream accounting: %+v, %v", c, err)
 			}
@@ -150,7 +150,7 @@ func TestUsageAvailabilityThroughStream(t *testing.T) {
 func TestUsageMalformedStreamKeepsProtocolErrorsSanitized(t *testing.T) {
 	for _, raw := range []string{`[]`, `{"prompt_tokens":-1}`, `{"completion_tokens":"secret-marker"}`, `{"cost":"secret-marker"}`} {
 		wire := data(`{"choices":[],"usage":`+raw+`,"future":"secret-marker"}`) + data(`[DONE]`)
-		c, err := readStream(context.Background(), strings.NewReader(wire), func(Delta) {})
+		c, err := New(Config{}).readStream(context.Background(), strings.NewReader(wire), func(Delta) {})
 		failure, ok := errors.AsType[*Error](err)
 		if c != nil || !ok || failure.Kind != KindProtocol || strings.Contains(err.Error(), "secret-marker") {
 			t.Fatalf("malformed usage exposed a raw chunk or changed error class: %+v, %v", c, err)

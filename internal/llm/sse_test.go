@@ -13,7 +13,7 @@ func TestSSEReader(t *testing.T) {
 		"data:first\ndata: second\nid: 7\n\n" +
 		"\n\n" +
 		"data: [DONE]"
-	r := newSSEReader(strings.NewReader(stream))
+	r := newSSEReader(strings.NewReader(stream), defaultResponseLimits())
 	for _, want := range []string{`{"a":1}`, "first\nsecond", "[DONE]"} {
 		got, err := r.Next()
 		if err != nil || string(got) != want {
