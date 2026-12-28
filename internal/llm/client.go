@@ -67,6 +67,7 @@ type Client struct {
 	http       *http.Client
 	retries    int
 	retryDelay time.Duration
+	limits     responseLimits
 
 	headerTimeout     time.Duration
 	streamIdleTimeout time.Duration
@@ -84,6 +85,7 @@ func New(cfg Config) *Client {
 		http:       cfg.HTTPClient,
 		retries:    cfg.Retries,
 		retryDelay: cfg.RetryDelay,
+		limits:     defaultResponseLimits(),
 
 		headerTimeout:     defaultHeaderTimeout,
 		streamIdleTimeout: defaultStreamIdleTimeout,
@@ -111,9 +113,9 @@ func New(cfg Config) *Client {
 func (c *Client) Chat(ctx context.Context, req Request, onDelta func(Delta)) (*Completion, error) {
 	var payload any
 	var responses responsesBody
-	path, read := "/chat/completions", readStream
+	path, read := "/chat/completions", c.readStream
 	if c.api == APIResponses {
-		path, read = "/responses", readResponsesStream
+		path, read = "/responses", c.readResponsesStream
 		responses = newResponsesBody(req)
 		payload = &responses
 	} else {
@@ -214,7 +216,17 @@ func (c *Client) Models(ctx context.Context) ([]Model, error) {
 	var list struct {
 		Data []Model `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(c.limits.catalog)+1))
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if len(data) > c.limits.catalog {
+		return nil, limitError("model catalog", c.limits.catalog)
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &list)
+	}
+	if err != nil {
 		if e, ok := errors.AsType[*Error](err); ok {
 			return nil, e // an idle timeout from the body
 		}

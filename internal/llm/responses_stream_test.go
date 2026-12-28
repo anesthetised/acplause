@@ -35,7 +35,7 @@ func TestResponsesStreamAndReplayOrder(t *testing.T) {
 		`{"type":"response.completed","response":{"usage":{"input_tokens":12,"output_tokens":5,"total_tokens":17,"input_tokens_details":{"cached_tokens":3},"output_tokens_details":{"reasoning_tokens":2}}}}`,
 	)
 	var deltas []Delta
-	c, err := readResponsesStream(context.Background(), body, func(d Delta) { deltas = append(deltas, d) })
+	c, err := New(Config{}).readResponsesStream(context.Background(), body, func(d Delta) { deltas = append(deltas, d) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestResponsesStreamFailures(t *testing.T) {
 		}, KindProtocol, "unfinished function call"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			c, err := readResponsesStream(t.Context(), responsesEvents(tt.events...), func(Delta) {})
+			c, err := New(Config{}).readResponsesStream(t.Context(), responsesEvents(tt.events...), func(Delta) {})
 			var api *Error
 			if c != nil || !errors.As(err, &api) || api.Kind != tt.kind || !strings.Contains(api.Message, tt.msg) {
 				t.Fatalf("got %+v, %v; want %s %q", c, err, tt.kind, tt.msg)
@@ -112,7 +112,7 @@ func TestResponsesIncomplete(t *testing.T) {
 				`{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"call_a","name":"write","arguments":"{}"}}`,
 				`{"type":"response.incomplete","response":{"incomplete_details":{"reason":"`+reason+`"},"usage":{"input_tokens":0}}}`,
 			)
-			c, err := readResponsesStream(t.Context(), body, func(Delta) {})
+			c, err := New(Config{}).readResponsesStream(t.Context(), body, func(Delta) {})
 			if err != nil || c.FinishReason != finish || c.Content != "Partial." || len(c.ToolCalls) != 0 ||
 				c.Usage == nil || !c.Usage.HasPromptTokens || c.Usage.HasCompletionTokens {
 				t.Fatalf("got %+v, %v", c, err)
@@ -130,7 +130,7 @@ func TestResponsesTerminalOutputFillsUnstreamedText(t *testing.T) {
 		]}}`,
 	)
 	var deltas []Delta
-	c, err := readResponsesStream(t.Context(), body, func(d Delta) { deltas = append(deltas, d) })
+	c, err := New(Config{}).readResponsesStream(t.Context(), body, func(d Delta) { deltas = append(deltas, d) })
 	want := []Delta{{Kind: DeltaText, Text: "First."}, {Kind: DeltaText, Text: " Second."},
 		{Kind: DeltaText, Text: " I cannot continue."}}
 	if err != nil || c.FinishReason != FinishStop || c.Content != "First. Second. I cannot continue." || !slices.Equal(deltas, want) {

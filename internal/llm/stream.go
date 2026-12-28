@@ -39,9 +39,9 @@ type toolCallDelta struct {
 
 // readStream consumes an SSE body until [DONE], reporting text and reasoning
 // through onDelta as they arrive.
-func readStream(ctx context.Context, body io.Reader, onDelta func(Delta)) (*Completion, error) {
-	events := newSSEReader(body)
-	var acc accumulator
+func (client *Client) readStream(ctx context.Context, body io.Reader, onDelta func(Delta)) (*Completion, error) {
+	events := newSSEReader(body, client.limits)
+	acc := accumulator{limits: client.limits}
 	for {
 		data, err := events.Next()
 		if err != nil {
@@ -52,7 +52,7 @@ func readStream(ctx context.Context, body io.Reader, onDelta func(Delta)) (*Comp
 				return nil, &Error{Kind: KindTruncated, Message: "stream ended before [DONE]"}
 			}
 			if e, ok := errors.AsType[*Error](err); ok {
-				return nil, e // an idle timeout from the body
+				return nil, e
 			}
 			return nil, &Error{Kind: KindUnreachable, Message: err.Error()}
 		}
@@ -73,12 +73,19 @@ func readStream(ctx context.Context, body io.Reader, onDelta func(Delta)) (*Comp
 	}
 }
 
+// streamedCall accumulates fragments without copying the entire prefix on each delta.
+type streamedCall struct {
+	ToolCall
+	args strings.Builder
+}
+
 // accumulator assembles a Completion from chunks.
 type accumulator struct {
+	limits    responseLimits
 	content   strings.Builder
 	reasoning strings.Builder
 	details   []ReasoningDetail
-	calls     map[int][]*ToolCall // index order; reused/missing indices keep arrival order
+	calls     map[int][]*streamedCall // index order; reused/missing indices keep arrival order
 	finish    string
 	usage     *Usage
 }
@@ -116,24 +123,26 @@ func (a *accumulator) add(c *chunk, onDelta func(Delta)) error {
 		onDelta(Delta{Kind: DeltaText, Text: delta.Content})
 	}
 	for _, f := range delta.ToolCalls {
-		a.addToolCall(f)
+		if err := a.addToolCall(f); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-func (a *accumulator) addToolCall(f toolCallDelta) {
+func (a *accumulator) addToolCall(f toolCallDelta) error {
 	if a.calls == nil {
-		a.calls = make(map[int][]*ToolCall)
+		a.calls = make(map[int][]*streamedCall)
 	}
 	calls := a.calls[f.Index]
-	var call *ToolCall
+	var call *streamedCall
 	if len(calls) > 0 {
 		call = calls[len(calls)-1]
 	}
 	// A new id under a used index is another call: endpoints that omit the
 	// required index would otherwise merge distinct calls into one.
 	if call == nil || (f.ID != "" && call.ID != "" && f.ID != call.ID) {
-		call = &ToolCall{Type: "function"}
+		call = &streamedCall{ToolCall: ToolCall{Type: "function"}}
 		a.calls[f.Index] = append(calls, call)
 	}
 	if call.ID == "" {
@@ -142,7 +151,7 @@ func (a *accumulator) addToolCall(f toolCallDelta) {
 	if call.Function.Name == "" {
 		call.Function.Name = f.Function.Name
 	}
-	call.Function.Arguments += f.Function.Arguments
+	return a.limits.appendArguments(&call.args, f.Function.Arguments)
 }
 
 func (a *accumulator) completion() *Completion {
@@ -155,7 +164,8 @@ func (a *accumulator) completion() *Completion {
 	}
 	for _, index := range slices.Sorted(maps.Keys(a.calls)) {
 		for _, p := range a.calls[index] {
-			call := *p
+			call := p.ToolCall
+			call.Function.Arguments = p.args.String()
 			if call.ID == "" {
 				call.ID = "call_" + rand.Text()
 			}

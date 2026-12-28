@@ -24,7 +24,7 @@ func TestReadStreamRejectsMalformedReasoningIdentities(t *testing.T) {
 				fragment := `{"type":` + identity + `,"index":` + index + `,"text":"fragment"}`
 				stream := data(`{"choices":[{"delta":{"reasoning_details":[`+fragment+`]}}]}`) +
 					data(`{"choices":[{"delta":{"reasoning_details":[`+fragment+`]}}]}`) + data(`[DONE]`)
-				_, err := readStream(context.Background(), strings.NewReader(stream), func(Delta) {})
+				_, err := New(Config{}).readStream(context.Background(), strings.NewReader(stream), func(Delta) {})
 				protocolErr, ok := errors.AsType[*Error](err)
 				if !ok || protocolErr.Kind != KindProtocol {
 					t.Fatalf("got %v, want protocol error", err)
@@ -37,7 +37,7 @@ func TestReadStreamRejectsMalformedReasoningIdentities(t *testing.T) {
 func TestMergeDetailPreservesIndexedAndUnindexedPayloads(t *testing.T) {
 	stream := data(`{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","index":2,"text":"first","signature":"opaque","vendor":{"x":1}},{"type":"reasoning.encrypted","index":3,"data":"cipher"},{"type":"future.detail","payload":"opaque"}]}}]}`) +
 		data(`{"choices":[{"delta":{"reasoning_details":[{"type":"reasoning.text","index":2,"text":"second","signature":"next"},{"type":"reasoning.encrypted","index":3,"data":"text"},{"type":"future.detail","payload":"next"}]}}]}`) + data(`[DONE]`)
-	completion, err := readStream(context.Background(), strings.NewReader(stream), func(Delta) {})
+	completion, err := New(Config{}).readStream(context.Background(), strings.NewReader(stream), func(Delta) {})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -117,6 +117,19 @@ active work and ends once with `idle(cancelled)`, preceded by a live warning
 notice explaining the turn deadline. User/session cancellation takes priority
 and does not produce that timeout notice. Notices are not conversation replay.
 
+## Provider response sizes
+
+Chat Completions and Responses share fixed limits. The model catalog, an
+individual SSE line and a complete SSE event each allow 16 MiB. A response
+stream allows 64 MiB including keepalives. Each tool call allows 8 MiB of
+decoded arguments across all its fragments.
+
+An overrun ends the request with a protocol error that names the limit.
+The agent discards the entire tool round and does not retry the request.
+Text already streamed to the editor can remain visible. For large changes,
+ask the model to split the work across calls. See
+[ADR 0050](adr/0050-provider-response-limits.md) for byte accounting.
+
 ## Provider stalls and rate limits
 
 By default, each request has `2m` to receive HTTP response headers. For Chat
