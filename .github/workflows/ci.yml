@@ -85,6 +85,35 @@ jobs:
           git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -q -m "coverage $pct%"
           git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" badges
 
+  macos:
+    name: macOS arm64 tests
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+
+      - name: Vet on Apple silicon
+        run: |
+          test "$(go env GOHOSTARCH)" = arm64
+          go vet ./...
+
+      - name: Unit and protocol e2e tests
+        run: go test -race -count=1 ./...
+
+      - name: Build native arm64 and cross-compile amd64 release binaries
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go build -o "$RUNNER_TEMP/acplause-arm64" ./cmd/acplause
+          GOARCH=amd64 go build -o "$RUNNER_TEMP/acplause-amd64" ./cmd/acplause
+
   windows:
     name: Windows amd64 tests
     runs-on: windows-latest
