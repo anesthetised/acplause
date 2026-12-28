@@ -1,7 +1,6 @@
 package tools
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -45,14 +44,6 @@ type editBatchArgs struct {
 	Edits []batchEdit `json:"edits"`
 }
 
-// batchPreview binds approval to bytes, not to replacements that could be
-// recomputed against a different file while permission was pending.
-type batchPreview struct {
-	original  []byte
-	candidate string
-	diff      acp.ToolCallContent
-}
-
 func (tb *Toolbox) editBatch(args editBatchArgs) (*Call, error) {
 	t, err := tb.roots.resolve(args.Path)
 	if err != nil {
@@ -66,57 +57,12 @@ func (tb *Toolbox) editBatch(args editBatchArgs) (*Call, error) {
 			return nil, fmt.Errorf("edit %d requires nonempty old_text and explicit string new_text", i+1)
 		}
 	}
-	var preview *batchPreview
-	c := &Call{Title: "Batch edit " + args.Path, Locations: []string{t.abs}}
-	c.preview = func(ctx context.Context) (*acp.ToolCallContent, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	return t.fileCall("Batch edit "+args.Path, "Batch edited "+t.abs, false, func(ctx context.Context, content string) (string, error) {
+		if !utf8.ValidString(content) {
+			return "", fmt.Errorf("%s is not valid UTF-8", args.Path)
 		}
-		if preview == nil {
-			original, err := t.readFile(ctx, maxWriteSize)
-			if err != nil {
-				return nil, err
-			}
-			if !utf8.Valid(original) {
-				return nil, fmt.Errorf("%s is not valid UTF-8", args.Path)
-			}
-			candidate, err := batchCandidate(ctx, string(original), args.Edits)
-			if err != nil {
-				return nil, err
-			}
-			diff := fileDiff(t.abs, string(original), true, candidate)
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			preview = &batchPreview{original: original, candidate: candidate, diff: diff}
-		}
-		return &preview.diff, nil
-	}
-	c.run = func(ctx context.Context) (string, error) {
-		approved := preview
-		preview = nil // every execution attempt consumes this approval snapshot
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		if approved == nil {
-			return "", errors.New("edit_batch requires a successful preview; re-read the file and retry with new approval")
-		}
-		current, err := t.readFile(ctx, maxWriteSize)
-		if err != nil {
-			return "", fmt.Errorf("cannot verify %s; re-read the file and retry with new approval: %w", args.Path, err)
-		}
-		if !bytes.Equal(current, approved.original) {
-			return "", fmt.Errorf("%s changed since preview; re-read the file and retry with new approval", args.Path)
-		}
-		// Existing descriptor checks also guard the write. This comparison is
-		// not a lock against external writes after it, or crash-atomic storage.
-		if err := t.writeFile(ctx, []byte(approved.candidate)); err != nil {
-			return "", err
-		}
-		c.diff = &approved.diff
-		return "Batch edited " + t.abs, nil
-	}
-	return c, nil
+		return batchCandidate(ctx, content, args.Edits)
+	}), nil
 }
 
 // batchCandidate validates all replacements before any file can be written.

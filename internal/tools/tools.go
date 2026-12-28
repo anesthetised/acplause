@@ -48,7 +48,7 @@ type Call struct {
 	Command    string   // the command line, for shell calls
 	run        func(ctx context.Context) (string, error)
 	preview    func(ctx context.Context) (*acp.ToolCallContent, error) // file tools
-	diff       *acp.ToolCallContent                                    // set by run before it writes, for file tools
+	diff       *acp.ToolCallContent                                    // set after a successful write
 }
 
 // ObserveShell enables bounded observation of a shell call. Attach it before Run;
@@ -64,8 +64,8 @@ func (c *Call) ObserveShell() *ShellObserver {
 }
 
 // Preview returns the diff a file tool would apply, without applying it, so
-// the user can approve it first. Other tools have no preview. An error means
-// the call would fail; like Run's, it is meant for the model.
+// the user can approve it first. The first successful preview is retained
+// until Run consumes it. Other tools have no preview.
 func (c *Call) Preview(ctx context.Context) (*acp.ToolCallContent, error) {
 	if c.preview == nil {
 		return nil, nil
