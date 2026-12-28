@@ -22,6 +22,7 @@ func TestDoctorLocalChecksAndRedaction(t *testing.T) {
 		{"bad URL", map[string]string{"ACPLAUSE_BASE_URL": "https://secret-marker:%xx"}, false, "API URL: FAIL"},
 		{"URL credentials", map[string]string{"ACPLAUSE_BASE_URL": "https://user:secret-marker@example.com/api"}, false, "API URL: FAIL"},
 		{"URL query", map[string]string{"ACPLAUSE_BASE_URL": "http://localhost/api?key=secret-marker#secret-marker"}, false, "API URL: FAIL"},
+		{"URL and timeout", map[string]string{"ACPLAUSE_BASE_URL": "/secret-marker", "ACPLAUSE_IDLE_TIMEOUT": "secret-marker"}, false, "ACPLAUSE_BASE_URL, ACPLAUSE_IDLE_TIMEOUT"},
 		{"bad setting", map[string]string{"ACPLAUSE_MAX_ROUNDS": "secret-marker"}, false, "ACPLAUSE_MAX_ROUNDS"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

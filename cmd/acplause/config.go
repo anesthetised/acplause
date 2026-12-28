@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -32,6 +33,11 @@ type config struct {
 	DataDir         string // "" selects ~/.acplause
 }
 
+const apiURLRequirement = "use an absolute HTTP(S) API root with a host and no userinfo, query or fragment"
+
+// doctor reports the API URL check separately, even when other settings fail.
+var errInvalidAPIURL = errors.New("ACPLAUSE_BASE_URL: " + apiURLRequirement)
+
 func loadConfig(getenv func(string) string) (config, error) {
 	cfg := config{
 		API:             cmp.Or(llm.API(getenv("ACPLAUSE_API")), llm.APIChat),
@@ -48,6 +54,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 	var errs []error
 	if cfg.API != llm.APIChat && cfg.API != llm.APIResponses {
 		errs = append(errs, errors.New("ACPLAUSE_API: want chat or responses"))
+	}
+	if !validAPIURL(cfg.BaseURL) {
+		errs = append(errs, errInvalidAPIURL)
 	}
 	if v := getenv("ACPLAUSE_READ_CONCURRENCY"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -119,4 +128,19 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 	}
 	return cfg, errors.Join(errs...)
+}
+
+// The client appends endpoint paths directly to the configured API root.
+func validAPIURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return false
+		}
+	}
+	return true
 }

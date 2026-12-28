@@ -5,10 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/anesthetised/acplause/internal/llm"
@@ -56,10 +54,14 @@ func doctor(getenv func(string) string, stderr io.Writer, home func() (string, e
 		fmt.Fprintf(stderr, "%s: %s (%s)\n", name, status, reason)
 		failed = failed || status == "FAIL"
 	}
+	badURL := errors.Is(err, errInvalidAPIURL)
 	if err != nil {
 		// Reuse the parser for individual settings instead of trying to redact
 		// arbitrary error text. These are names owned by this binary, not inputs.
 		var invalid []string
+		if badURL {
+			invalid = append(invalid, "ACPLAUSE_BASE_URL")
+		}
 		for _, key := range []string{"ACPLAUSE_API", "ACPLAUSE_READ_CONCURRENCY", "ACPLAUSE_MAX_TURN_TOKENS", "ACPLAUSE_MAX_TURN_COST_USD", "ACPLAUSE_TURN_TIMEOUT", "ACPLAUSE_IDLE_TIMEOUT", "ACPLAUSE_MCP_TIMEOUT", "ACPLAUSE_MAX_ROUNDS", "ACPLAUSE_BASH_TIMEOUT", "ACPLAUSE_LOG_LEVEL"} {
 			_, bad := loadConfig(func(name string) string {
 				if name == key {
@@ -79,10 +81,10 @@ func doctor(getenv func(string) string, stderr io.Writer, home func() (string, e
 	} else {
 		report("configuration", "PASS", "syntax valid")
 	}
-	if validAPIURL(cfg.BaseURL) {
-		report("API URL", "PASS", "HTTP(S) API root structure valid")
+	if badURL {
+		report("API URL", "FAIL", apiURLRequirement)
 	} else {
-		report("API URL", "FAIL", "use an absolute HTTP(S) API root with a host and no userinfo, query or fragment")
+		report("API URL", "PASS", "HTTP(S) API root structure valid")
 	}
 	if cfg.APIKey != "" {
 		report("API key", "PASS", "set; redacted")
@@ -122,20 +124,6 @@ func doctor(getenv func(string) string, stderr io.Writer, home func() (string, e
 		return errors.New("doctor checks failed")
 	}
 	return nil
-}
-
-func validAPIURL(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") {
-		return false
-	}
-	if port := u.Port(); port != "" {
-		n, err := strconv.ParseUint(port, 10, 16)
-		if err != nil || n == 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // probeDataDirectory never opens a database or changes an existing mode. Its

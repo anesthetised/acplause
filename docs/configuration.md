@@ -5,7 +5,7 @@
 | Variable                | Default                         | Description                           |
 | ----------------------- | ------------------------------- | ------------------------------------- |
 | `ACPLAUSE_API_KEY`      |                                 | API key; unset sends no `Authorization` |
-| `ACPLAUSE_BASE_URL`     | `https://openrouter.ai/api/v1`  | any OpenAI-compatible API root        |
+| `ACPLAUSE_BASE_URL`     | `https://openrouter.ai/api/v1`  | absolute HTTP(S) API root             |
 | `ACPLAUSE_API`          | `chat`                         | model endpoint, `chat` or `responses` |
 | `ACPLAUSE_DEFAULT_MODEL` | unset                          | fallback model ID from the provider's tool-capable catalog |
 | `ACPLAUSE_READ_CONCURRENCY` | `1`                         | concurrent built-in reads, integer `1..8` |
@@ -25,6 +25,12 @@ See [parallel reads](tools.md#parallel-reads) for the read concurrency policy
 and [model selection](usage.md#model-and-reasoning-selection) for session settings.
 
 ## Model API
+
+Set `ACPLAUSE_BASE_URL` to an API root such as `http://localhost:1234/v1`
+or `https://example.com/gateway/api/v1`. acplause appends each endpoint
+path to this root. Both the server and `doctor` require a host and reject
+userinfo, query strings and fragments. The server checks the URL before
+opening the session store and reports errors without printing the value.
 
 The launcher sets `ACPLAUSE_API` for every model request, including summarization.
 An unset or empty value selects `chat` (`/chat/completions`). Use `responses`
