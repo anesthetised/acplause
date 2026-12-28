@@ -7,18 +7,22 @@ just check   # gofmt, vet, staticcheck, tests with -race, go mod tidy
 just e2e -v  # end-to-end tests only
 ```
 
-GitHub Actions runs `just check` on Linux on every pull request and push to
-`main`. A native Windows amd64 job runs `go vet` and all unit/protocol e2e tests
-with the race detector, then builds CGO-free amd64 and arm64 binaries. It also
-cross-compiles arm64 test packages without executing them; native arm64 and
-real-client Windows interoperability still require their own runtime checks.
+GitHub Actions runs the following jobs on every pull request and push to
+`main`. All three use the Go version from `go.mod`.
+
+| Native runner | Checks | Build-only targets |
+| --- | --- | --- |
+| Linux amd64 | `just check` including release automation tests and coverage | |
+| macOS arm64 | `go vet`, unit and protocol e2e tests with `-race`, CGO-free arm64 build | CGO-free macOS amd64 binary |
+| Windows amd64 | `go vet`, unit and protocol e2e tests with `-race`, CGO-free amd64 build | CGO-free Windows arm64 binary and test packages |
+
+The cross-builds do not execute tests on Intel Macs or Windows arm64.
 Windows CI runs test packages sequentially and at most four parallel tests per
 package to avoid overlapping e2e/unit PowerShell startups on a shared runner.
-The checks also need Python 3 and git-cliff 2.14.2 for release automation tests.
-CI reads the Go version from `go.mod` and pins just 1.59.0 and Staticcheck
-2026.2.2 (v0.8.2).
+Real-client interoperability still requires separate runtime checks.
 
-CI collects Go statement coverage in the same test run, fails below 80%, and
+The Linux job uses Python 3, git-cliff 2.14.2, just 1.59.0 and Staticcheck
+2026.2.2 (v0.8.2). It collects Go statement coverage, fails below 80%, and
 publishes a shields.io endpoint file to the `badges` branch after successful
 pushes to `main`, using only `GITHUB_TOKEN`. Coverage measures code run in the
 test processes; the binary built separately by the e2e harness is not included.
